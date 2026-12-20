@@ -8,6 +8,7 @@ import re
 
 from src.ats import detect_ats
 from src.models import JobListing
+from src.utils import host_of
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ def to_listing(row: dict, site: str) -> JobListing | None:
         ats_token=ref.token if ref else None,
         ats_job_id=ref.job_id if ref else None,
         emails=_emails(row.get("emails")),
+        company_domain=host_of(_clean(row.get("company_url_direct"))),
     )
 
 

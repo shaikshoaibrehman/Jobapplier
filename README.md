@@ -55,10 +55,33 @@ pytest -q                                     # unit + pipeline + browser-form t
 To keep it running on Windows, use Task Scheduler: action `C:\path\to\.venv\Scripts\python.exe`, arguments
 `main.py --mode all`, "start in" the project folder, trigger "At log on", and "restart on failure".
 
+## Cold emails to HR (outreach)
+
+Runs next to search/apply, every 20 min:
+
+1. Takes companies outside India whose jobs passed the filters.
+2. Finds each company's website. It uses the job site's company link, the company's own careers link, or email domains in the post. If those fail, it searches DuckDuckGo.
+3. Scans up to 8 public pages per site (home, careers, jobs, contact, about) and collects emails on the company's own domain:
+   - role addresses such as careers@, hr@, jobs@, recruiting@
+   - recruiters only when the company lists them as recruiting contacts
+   - general inboxes as a last resort
+
+   It never guesses addresses.
+4. Sends one email per company, ever, with your default resume (built from `profile.yaml`). Ollama writes the text; a fixed template is used if Ollama fails. Every email has an opt-out line.
+5. Limits: 15 per day, at least 20 minutes apart. One follow-up after 7 days, in the same thread, if there was no reply.
+6. Checks the Gmail inbox with the same app password. It stops emailing addresses that bounce and companies that reply "no", and sends replies to Telegram.
+
+```
+python main.py --mode outreach --dry-run   # find HR emails + show drafts, send nothing
+python main.py --mode test-outreach        # one cold email with your default resume to yourself
+```
+
+Settings: `outreach:` in `config.yaml`. Telegram: `/outreach`, `/optout <email|domain>`.
+
 ## Telegram commands
 
-`/status /jobs /applied /emails /pending /approve <id> /reject <id> /cv <id> /search /apply /pause /resume
-/digest /stats [days] /settings /help`
+`/status /jobs /applied /emails /pending /approve <id> /reject <id> /cv <id> /search /apply /outreach
+/optout <email|domain> /pause /resume /digest /stats [days] /settings /help`
 
 ## Important settings (`config/config.yaml`)
 

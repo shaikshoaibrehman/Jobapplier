@@ -13,16 +13,21 @@ class LLMError(Exception):
 
 
 class OllamaClient:
-    def __init__(self, host: str, model: str, timeout: int = 240, temperature: float = 0.3, num_ctx: int = 8192):
+    def __init__(self, host: str, model: str, timeout: int = 240, temperature: float = 0.3, num_ctx: int = 4096,
+                 num_predict: int = 1200, keep_alive: str = "30m"):
         self.host, self.model = host.rstrip("/"), model
         self.timeout, self.temperature, self.num_ctx = timeout, temperature, num_ctx
+        self.num_predict, self.keep_alive = num_predict, keep_alive
 
     async def _chat(self, system: str, prompt: str, as_json: bool) -> str:
         payload = {
             "model": self.model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
             "stream": False,
-            "options": {"temperature": self.temperature, "num_ctx": self.num_ctx},
+            # keep_alive: stay loaded between jobs (default unloads after 5 min; reloading costs 10-30 s).
+            # num_predict caps the answer so a rambling model can't take minutes on one job.
+            "keep_alive": self.keep_alive,
+            "options": {"temperature": self.temperature, "num_ctx": self.num_ctx, "num_predict": self.num_predict},
         }
         if as_json:
             payload["format"] = "json"

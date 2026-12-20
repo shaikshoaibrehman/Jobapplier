@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 
 from src import db
@@ -39,23 +40,19 @@ class ResumeTailor:
             roles=[r.model_copy() for r in self.prof.experience], experience_adjustment=adj, years_text=text,
         )
 
-    async def requirements(self, title: str, company: str, description: str) -> dict:
-        return await self.llm.json(prompts.EXTRACT_SYSTEM, prompts.EXTRACT_PROMPT.format(
-            title=title, company=company, description=description[:6000]))
-
     async def tailor(self, title: str, company: str, description: str, required_years: int | None) -> TailoredResume:
         result = self.base(required_years)
         try:
-            reqs = await self.requirements(title, company, description)
             experience = "\n".join(
                 f"[{i}] {r.title} at {r.company}\n" + "\n".join(f"  - {b}" for b in r.bullets)
                 for i, r in enumerate(self.prof.experience)
             )
             projects = "\n".join(f"- {p.name}: {p.description} ({', '.join(p.tech)})" for p in self.prof.projects) or "none"
+            # One LLM call per job (reading the JD and rewriting in the same pass) halves tailoring time on CPU.
             data = await self.llm.json(prompts.TAILOR_SYSTEM, prompts.TAILOR_PROMPT.format(
                 years_text=result.years_text, max_skills=self.cfg.max_skills, title=title, company=company,
-                requirements=json.dumps(reqs)[:3000], skills=", ".join(self.prof.skills), summary=self.prof.summary,
-                experience=experience, projects=projects,
+                description=compact_text(description)[:MAX_JD_CHARS], skills=", ".join(self.prof.skills),
+                summary=self.prof.summary, experience=experience, projects=projects,
             ))
         except LLMError as exc:
             log.warning("Tailoring failed for %s @ %s, using base resume: %s", title, company, exc)
@@ -63,7 +60,7 @@ class ResumeTailor:
             return result
 
         try:
-            return self._merge(result, data, reqs)
+            return self._merge(result, data, {})
         except Exception as exc:  # malformed LLM output must never cost the user a resume
             log.warning("Unusable LLM output for %s @ %s, using base resume: %r", title, company, exc)
             fallback = self.base(required_years)
@@ -97,6 +94,16 @@ class ResumeTailor:
                 result.changes.append(f"role {i} bullets rewritten" + (f", {len(dropped)} dropped (new numbers)" if dropped else ""))
         result.keywords_added = [str(k) for k in _as_list(data.get("keywords_added"))][:20]
         return result
+
+
+MAX_JD_CHARS = 5000
+
+
+def compact_text(text: str) -> str:
+    """Fewer tokens = faster local LLM: drop markdown symbols, links and repeated whitespace."""
+    text = re.sub(r"\(https?://[^)]*\)|https?://\S+", "", text or "")
+    text = re.sub(r"[*#_`>|]+", " ", text)
+    return re.sub(r"\s*\n\s*", "\n", re.sub(r"[ \t]+", " ", text)).strip()
 
 
 def _as_list(value) -> list:

@@ -162,5 +162,18 @@ class Notifier:
             await self.text(caption, manual_keyboard(job.id))
         await self.photo(screenshot, f"Screenshot for #{job.id} ({escape(reason[:200])})")
 
+    async def outreach_sent(self, contact: db.OutreachContact, followup: bool = False) -> None:
+        head = "🔁 COLD EMAIL FOLLOW-UP" if followup else "📨 COLD EMAIL SENT"
+        kind = {"role": "recruiting address", "named": "recruiter (listed by the company)",
+                "job_post": "from a job post", "general": "general inbox"}.get(contact.kind, contact.kind)
+        await self.text(f"{head}  ⏰ {local_time()}\n🏢 {escape(contact.company)}  {flag(contact.country)}\n"
+                        f"📧 {escape(contact.email)} ({kind})\n✉️ {escape(contact.subject or '')}"
+                        + ("" if followup else "\n📄 Default resume attached"))
+
+    async def outreach_reply(self, contact: db.OutreachContact, sender: str, text: str, opted_out: bool) -> None:
+        head = "🚫 Company asked not to be contacted" if opted_out else "📩 HR REPLIED to your cold email!"
+        await self.text(f"{head}  ⏰ {local_time()}\n🏢 {escape(contact.company)}\n👤 {escape(sender)}\n"
+                        f"💬 {escape(text[:600])}" + ("" if opted_out else "\n\nCheck your Gmail and reply soon."))
+
     async def alert(self, message: str) -> None:
         await self.text(f"⚠️ <b>Agent alert</b>\n{escape(message)}")

@@ -34,6 +34,7 @@ class Job(Base):
     external_id = CharField(null=True)
     fingerprint = CharField(unique=True)
     role_key = CharField(null=True, index=True)
+    company_domain = CharField(null=True)
     url = TextField(index=True)
     apply_url = TextField(null=True)
     final_url = TextField(null=True)
@@ -127,7 +128,40 @@ class Setting(Base):
     value = TextField(default="")
 
 
-MODELS = [Job, ResumeVersion, Application, SearchRun, AtsCompany, Setting]
+class OutreachDomain(Base):
+    """A company website scanned for HR/recruiting emails."""
+    domain = CharField(unique=True)
+    company = CharField(default="")
+    company_key = CharField(default="", index=True)
+    country = CharField(null=True)
+    about = TextField(default="")  # page title / meta description, used to personalise the email
+    roles = TextField(default="[]")  # job titles seen from this company
+    scanned_at = DateTimeField(null=True)
+    found = IntegerField(default=0)
+    blocked = BooleanField(default=False)  # /optout or company replied "no"
+    error = TextField(null=True)
+
+
+class OutreachContact(Base):
+    email = CharField(unique=True)
+    domain = CharField(index=True)
+    company = CharField(default="")
+    country = CharField(null=True)
+    kind = CharField(default="role")  # role | named | job_post | general
+    source_url = TextField(default="")
+    # new | sent | followed_up | replied | bounced | opted_out | skipped
+    status = CharField(default="new", index=True)
+    subject = TextField(null=True)
+    body = TextField(null=True)
+    message_id = CharField(null=True)
+    sent_at = DateTimeField(null=True)
+    followup_at = DateTimeField(null=True)
+    error = TextField(null=True)
+    found_at = DateTimeField(default=utcnow)
+
+
+MODELS = [Job, ResumeVersion, Application, SearchRun, AtsCompany, Setting, OutreachDomain, OutreachContact]
+NEW_JOB_COLUMNS = {"role_key": CharField(null=True), "company_domain": CharField(null=True)}
 
 
 def init_db(path: Path) -> None:
@@ -150,10 +184,11 @@ def _add_missing_columns() -> set[str]:
     if "job" not in db.get_tables():
         return set()
     existing = {c.name for c in db.get_columns("job")}
-    if "role_key" in existing:
-        return set()
-    migrate(SqliteMigrator(db).add_column("job", "role_key", CharField(null=True)))
-    return {"role_key"}
+    missing = {name: field for name, field in NEW_JOB_COLUMNS.items() if name not in existing}
+    migrator = SqliteMigrator(db)
+    if missing:
+        migrate(*(migrator.add_column("job", name, field) for name, field in missing.items()))
+    return set(missing)
 
 
 def get_setting(key: str, default: str = "") -> str:

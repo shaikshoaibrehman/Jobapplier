@@ -24,7 +24,9 @@ HELP = """<b>Job Applier Agent</b>
 /cv &lt;id&gt; – resend the tailored resume for a job
 /search – run a search now
 /apply – run an apply cycle now
-/pause, /resume – stop / restart the scheduler
+/outreach – cold emails to HR: stats + last 10
+/optout &lt;email or domain&gt; – never cold-email them again
+/pause, /resume – stop / restart the scheduler (incl. cold emails)
 /digest – daily summary now
 /stats [days] – funnel stats
 /settings – current config summary"""
@@ -219,6 +221,33 @@ async def stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await _reply(update, _agent(ctx).stats_text(_count(ctx, 7, 365)))
 
 
+async def outreach(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    agent = _agent(ctx)
+    C, D = db.OutreachContact, db.OutreachDomain
+    count = lambda *statuses: C.select().where(C.status.in_(statuses)).count()  # noqa: E731
+    recent = C.select().where(C.sent_at.is_null(False)).order_by(C.sent_at.desc()).limit(10)
+    lines = [f"• {escape(c.company)} – {escape(c.email)} ({escape(c.status)}, {local_time(c.sent_at)})" for c in recent]
+    await _reply(update, (
+        f"📨 <b>Cold emails</b> ({'on' if agent.cfg.outreach.enabled else 'off'})\n"
+        f"Today: {agent.outreach.sent_today()}/{agent.cfg.outreach.max_per_day}\n"
+        f"Company sites scanned: {D.select().count()} | HR emails found: {C.select().count()} "
+        f"| waiting to send: {count('new')}\n"
+        f"Sent: {count('sent', 'followed_up', 'replied', 'bounced', 'opted_out')} | "
+        f"followed up: {count('followed_up')} | 📩 replied: {count('replied')} | bounced: {count('bounced')} | "
+        f"opted out: {count('opted_out')}\n\n" + ("\n".join(lines) or "Nothing sent yet.")
+    ))
+
+
+async def optout(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    from src.outreach.campaign import opt_out
+
+    if not ctx.args or "." not in ctx.args[0]:
+        await _reply(update, "Usage: /optout hr@company.com  or  /optout company.com")
+        return
+    opt_out(ctx.args[0])
+    await _reply(update, f"🚫 {escape(ctx.args[0])} will never be cold-emailed.")
+
+
 async def settings(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     c = _agent(ctx).cfg
     await _reply(update, (
@@ -252,6 +281,7 @@ def register(app: Application, chat_id: str) -> None:
         "start": start, "help": help_cmd, "status": status, "jobs": jobs, "applied": applied, "emails": emails,
         "pending": pending, "approve": approve, "reject": reject, "cv": cv, "search": search_now, "apply": apply_now,
         "pause": pause, "resume": resume, "digest": digest, "stats": stats, "settings": settings,
+        "outreach": outreach, "optout": optout,
     }
     for name, handler in commands.items():
         app.add_handler(CommandHandler(name, handler, filters=only_me))

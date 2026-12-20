@@ -5,6 +5,8 @@
   python main.py --mode apply [--dry-run] [--job ID]
   python main.py --mode test-tailor (--job ID | --jd-file jd.txt --title T --company C)
   python main.py --mode test-email           # sends one test email with your base resume to yourself
+  python main.py --mode outreach [--dry-run] # one cold-email cycle (dry run: find HR emails + show drafts)
+  python main.py --mode test-outreach        # sends one cold email (with default resume) to yourself
   python main.py --mode refresh-sponsors     # download UK/NL official sponsor registers
 """
 from __future__ import annotations
@@ -66,6 +68,13 @@ def run_forever(with_scheduler: bool) -> None:
             log.exception("Apply cycle crashed")
             await agent.alert_once("apply_crash", f"Apply cycle crashed: {exc}", 3)
 
+    async def outreach_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        try:
+            await agent.outreach_cycle()
+        except Exception as exc:
+            log.exception("Outreach cycle crashed")
+            await agent.alert_once("outreach_crash", f"Cold-email cycle crashed: {exc}", 3)
+
     async def digest_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await agent.send_digest()
 
@@ -75,6 +84,8 @@ def run_forever(with_scheduler: bool) -> None:
         jq = app.job_queue
         jq.run_repeating(search_job, interval=sc.search_interval_minutes * 60, first=15, name="search")
         jq.run_repeating(apply_job, interval=sc.apply_interval_minutes * 60, first=180, name="apply")
+        if cfg.outreach.enabled:
+            jq.run_repeating(outreach_job, interval=cfg.outreach.interval_minutes * 60, first=300, name="outreach")
         jq.run_daily(digest_job, time=dt.time(hh, mm, tzinfo=ZoneInfo(sc.timezone)), name="digest")
     log.info("Agent running (scheduler=%s). Press Ctrl+C to stop.", with_scheduler)
     app.run_polling(drop_pending_updates=True)
@@ -136,8 +147,42 @@ async def test_email(agent, args) -> None:
     print(f"Sent test email to {s.gmail_address} (Message-ID {msg_id})\n\n{subject}\n\n{body}")
 
 
+async def outreach_once(agent, args) -> None:
+    report = await agent.outreach_cycle(dry_run=args.dry_run, force=True)
+    print(f"\nCompany sites scanned this run: {len(report.scanned)} | emails found: {report.found}")
+    for line in report.scanned:
+        print(f"  - {line}")
+    for email_address, subject, body in report.drafts:
+        print(f"\n===== WOULD EMAIL: {email_address}\nSubject: {subject}\n\n{body}")
+    for c in report.sent + report.followups:
+        print(f"\nSENT to {c.email} ({c.company}): {c.subject}")
+    if report.note:
+        print(f"\nNote: {report.note}")
+    C = db.OutreachContact
+    print(f"\nTotals: contacts {C.select().count()} | new {C.select().where(C.status == 'new').count()} | "
+          f"sent today {agent.outreach.sent_today()}/{agent.cfg.outreach.max_per_day}")
+
+
+async def test_outreach(agent) -> None:
+    from src.applying import email_apply
+    from src.outreach import composer
+
+    s = secrets()
+    years = agent.applier.tailor.base(None).years_text
+    subject, body = await composer.compose(agent.llm, agent.prof, "Example Corp", "A software company in London.",
+                                           ["Python Developer"], years, agent.cfg.outreach.use_llm)
+    msg_id = await email_apply.send(s, s.gmail_address, f"[TEST] {subject}", body, agent.outreach.default_resume())
+    print(f"Sent test cold email to {s.gmail_address} (Message-ID {msg_id})\n\n{subject}\n\n{body}")
+
+
 async def run_once(args) -> None:
-    if args.mode == "refresh-sponsors":
+    if args.mode == "outreach":
+        async def go(agent):
+            await outreach_once(agent, args)
+    elif args.mode == "test-outreach":
+        async def go(agent):
+            await test_outreach(agent)
+    elif args.mode == "refresh-sponsors":
         async def go(agent):
             await agent.sponsors.refresh()
     elif args.mode == "search":
@@ -160,8 +205,10 @@ async def run_once(args) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Autonomous job applier agent")
     parser.add_argument("--mode", default="all",
-                        choices=["all", "bot", "search", "apply", "test-tailor", "test-email", "refresh-sponsors"])
-    parser.add_argument("--dry-run", action="store_true", help="search: don't save; apply: fill but don't submit/send")
+                        choices=["all", "bot", "search", "apply", "outreach", "test-tailor", "test-email",
+                                 "test-outreach", "refresh-sponsors"])
+    parser.add_argument("--dry-run", action="store_true",
+                        help="search: don't save; apply: fill but don't submit/send; outreach: find + draft, don't send")
     parser.add_argument("--job", type=int, help="job id (apply / test-tailor)")
     parser.add_argument("--jd-file", help="job description text file (test-tailor)")
     parser.add_argument("--title")

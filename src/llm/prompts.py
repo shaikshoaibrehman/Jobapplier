@@ -1,24 +1,11 @@
-EXTRACT_SYSTEM = "You analyse job descriptions and return strict JSON only."
-
-EXTRACT_PROMPT = """Extract the hiring requirements from this job description.
-Return JSON with exactly these keys:
-{{"required_skills": [str], "nice_to_have": [str], "keywords": [str], "seniority": str, "responsibilities": [str]}}
-- keywords: up to 15 ATS keywords/phrases (technologies, methods, domain terms) exactly as written in the JD.
-- responsibilities: up to 6 short phrases.
-
-JOB TITLE: {title}
-COMPANY: {company}
-JOB DESCRIPTION:
-{description}
-"""
-
 TAILOR_SYSTEM = (
     "You are an expert resume writer who optimises resumes for applicant tracking systems. "
     "You never invent employers, job titles, dates, degrees, certifications, metrics or technologies "
     "the candidate has not listed. You return strict JSON only."
 )
 
-TAILOR_PROMPT = """Tailor the candidate's resume to the job below.
+TAILOR_PROMPT = """Tailor the candidate's resume to the job below. First note the JD's key skills and ATS keywords,
+then apply these rules.
 
 RULES
 1. Summary: 3-4 sentences, targeted at the job title, using the JD's language. Use exactly the phrase "{years_text}" for experience length.
@@ -30,7 +17,8 @@ Return JSON:
 {{"summary": str, "skills": [str], "experience": [{{"index": int, "bullets": [str]}}], "keywords_added": [str]}}
 
 JOB: {title} at {company}
-JOB REQUIREMENTS (JSON): {requirements}
+JOB DESCRIPTION:
+{description}
 
 CANDIDATE SKILLS: {skills}
 CANDIDATE SUMMARY: {summary}
@@ -52,6 +40,22 @@ ROLE: {title} at {company} ({job_location})
 JOB KEYWORDS: {keywords}
 CANDIDATE: {name}, {years_text}
 CANDIDATE SUMMARY: {summary}
+"""
+
+OUTREACH_SYSTEM = "You write short, specific, polite emails from job seekers to company recruiters. Return strict JSON only."
+
+OUTREACH_PROMPT = """Write a short email (90-130 words) from the candidate to the recruiting team at {company}, asking
+to be considered for suitable roles. It is unsolicited, so be brief and respectful.
+- Open with one sentence connecting the candidate to what the company does: {about}
+- Name the kind of roles the candidate fits{roles_line}.
+- Mention 2 concrete strengths from the candidate summary.
+- Say the resume is attached. State plainly: {visa_note}
+- No placeholders like [Name], no flattery, no sign-off (it is added automatically). Greet with "Dear {company} Recruiting Team,".
+Return JSON: {{"subject": str, "body": str}}. Subject under 70 characters, e.g. "<Role> – <Name> – open to relocation".
+
+CANDIDATE: {name}, {headline}, {years_text}
+CANDIDATE SUMMARY: {summary}
+KEY SKILLS: {skills}
 """
 
 ANSWER_SYSTEM = (

@@ -14,7 +14,7 @@ class FakeLLM:
     model = "fake"
 
     def __init__(self, tailored):
-        self.responses = [REQS, tailored]
+        self.responses = [tailored]  # one LLM call per job
 
     async def json(self, system, prompt):
         if not self.responses:

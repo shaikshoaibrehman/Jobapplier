@@ -67,14 +67,18 @@ async def compose(llm: OllamaClient, prof: Profile, job, years_text: str, keywor
     return subject, body
 
 
-def _send(secrets: Secrets, to: str, subject: str, body: str, attachment: Path) -> str:
+def _send(secrets: Secrets, to: str, subject: str, body: str, attachment: Path | None,
+          in_reply_to: str | None = None) -> str:
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = secrets.gmail_address, to, subject
     msg["Message-ID"] = make_msgid(domain="gmail.com")
+    if in_reply_to:  # keeps a follow-up in the same thread for the recipient
+        msg["In-Reply-To"] = msg["References"] = in_reply_to
     msg.set_content(body)
-    ctype, _ = mimetypes.guess_type(attachment.name)
-    maintype, subtype = (ctype or "application/octet-stream").split("/", 1)
-    msg.add_attachment(attachment.read_bytes(), maintype=maintype, subtype=subtype, filename=attachment.name)
+    if attachment:
+        ctype, _ = mimetypes.guess_type(attachment.name)
+        maintype, subtype = (ctype or "application/octet-stream").split("/", 1)
+        msg.add_attachment(attachment.read_bytes(), maintype=maintype, subtype=subtype, filename=attachment.name)
     ports = [secrets.gmail_smtp_port] + [p for p in (587, 465) if p != secrets.gmail_smtp_port]
     last_error: Exception | None = None
     for port in ports:
@@ -106,10 +110,11 @@ def email_domain(address: str) -> str:
     return address.rsplit("@", 1)[-1].lower().strip()
 
 
-async def send(secrets: Secrets, to: str, subject: str, body: str, attachment: Path) -> str:
+async def send(secrets: Secrets, to: str, subject: str, body: str, attachment: Path | None,
+               in_reply_to: str | None = None) -> str:
     if not (secrets.gmail_address and secrets.gmail_app_password):
         raise RuntimeError("GMAIL_ADDRESS / GMAIL_APP_PASSWORD not set in .env")
-    return await asyncio.to_thread(_send, secrets, to, subject, body, attachment)
+    return await asyncio.to_thread(_send, secrets, to, subject, body, attachment, in_reply_to)
 
 
 def keywords_of(resume) -> list[str]:

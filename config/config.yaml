@@ -105,7 +105,32 @@ scheduler:
 llm:
   timeout_seconds: 240
   temperature: 0.3
-  num_ctx: 8192
+  # Speed: 4096 context is enough for JD + profile and processes faster on CPU than 8192.
+  num_ctx: 4096
+  # Max length of an answer; stops a rambling model from taking minutes on one job.
+  num_predict: 1200
+  # Keep the model in memory between jobs (Ollama's default unloads after 5 min; reload costs 10-30 s).
+  keep_alive: "30m"
+
+# Cold emails to HR/recruiting addresses that companies outside India publish on their own websites.
+outreach:
+  enabled: true
+  # Cold emails per day (separate from the application emails above). Both go from the same Gmail.
+  max_per_day: 15
+  # Minimum time between two cold emails.
+  min_gap_minutes: 20
+  # One polite follow-up in the same thread if there's no reply or bounce after this many days. 0 = never.
+  followup_days: 7
+  # Ollama writes each email (about 15-30 short calls a day). false = fixed template, no LLM time.
+  use_llm: true
+  # Find a company's website through a DuckDuckGo search when the job sites don't give it.
+  web_search: true
+  # Company websites scanned for HR emails per cycle.
+  domains_per_cycle: 10
+  # Also email named recruiters, but only when the company itself publishes them for recruiting.
+  named_contacts: true
+  exclude_countries: [IN]
+  interval_minutes: 20
 
 sponsor_registers:
   enabled: true

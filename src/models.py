@@ -21,3 +21,4 @@ class JobListing(BaseModel):
     ats_token: str | None = None
     ats_job_id: str | None = None
     emails: list[str] = []
+    company_domain: str | None = None

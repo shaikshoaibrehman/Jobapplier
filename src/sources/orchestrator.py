@@ -240,7 +240,7 @@ class SearchOrchestrator:
         L = ev.listing
         email = next(iter(L.emails), None)
         return db.Job.create(
-            source=L.source, external_id=L.external_id, fingerprint=ev.fingerprint, role_key=ev.role_key, url=L.url, apply_url=L.apply_url,
+            source=L.source, external_id=L.external_id, fingerprint=ev.fingerprint, role_key=ev.role_key, company_domain=L.company_domain, url=L.url, apply_url=L.apply_url,
             ats_type=L.ats_type, ats_token=L.ats_token, ats_job_id=L.ats_job_id, apply_email=email,
             title=L.title[:250], company=L.company[:250], location_raw=L.location[:250], country_code=ev.country,
             remote=ev.remote, description=L.description, posted_at=L.posted_at, visa_status=ev.visa.status,

@@ -6,6 +6,7 @@ import logging
 import re
 import sys
 from logging.handlers import RotatingFileHandler
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
@@ -63,6 +64,15 @@ def from_iso(value) -> dt.datetime | None:
 
 def contains_term(text: str, term: str) -> bool:
     return re.search(rf"(?<![\w+#.]){re.escape(term.lower())}(?![\w+#])", text) is not None
+
+
+def host_of(url: str | None) -> str | None:
+    """'https://www.Acme.com/careers' -> 'acme.com'."""
+    if not url or not isinstance(url, str):
+        return None
+    host = urlparse(url if "//" in url else f"//{url}").hostname or ""
+    host = host.lower().removeprefix("www.")
+    return host if "." in host else None
 
 
 def safe_filename(value: str, limit: int = 60) -> str:

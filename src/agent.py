@@ -14,6 +14,7 @@ from src.config import SPONSOR_DIR, answers, companies, config, profile, secrets
 from src.filtering.sponsor_registers import SponsorIndex
 from src.filtering.visa import VisaDetector
 from src.llm.ollama_client import OllamaClient
+from src.outreach.campaign import Outreach, OutreachReport
 from src.sources.orchestrator import SearchOrchestrator, SearchReport, source_counts_since, sync_seed_companies
 from src.telegram_bot.notifier import Notifier, flag, local_time
 from src.utils import USER_AGENT
@@ -26,13 +27,15 @@ class Agent:
         self.cfg, self.prof, self.secrets = config(), profile(), secrets()
         self.notifier = notifier
         self.llm = OllamaClient(self.secrets.ollama_host, self.secrets.ollama_model, self.cfg.llm.timeout_seconds,
-                                self.cfg.llm.temperature, self.cfg.llm.num_ctx)
+                                self.cfg.llm.temperature, self.cfg.llm.num_ctx, self.cfg.llm.num_predict,
+                                self.cfg.llm.keep_alive)
         self.sponsors = SponsorIndex(SPONSOR_DIR)
         self.sponsors.load()
         self.visa = VisaDetector(visa_patterns(), self.sponsors.lookup)
         self.searcher = SearchOrchestrator(self.cfg, self.prof, self.visa)
         self.applier = ApplyOrchestrator(self.cfg, self.prof, answers(), self.secrets, self.llm, notifier)
-        self.search_lock, self.apply_lock = asyncio.Lock(), asyncio.Lock()
+        self.outreach = Outreach(self.cfg, self.prof, self.secrets, self.llm, notifier, self.applier.tailor)
+        self.search_lock, self.apply_lock, self.outreach_lock = asyncio.Lock(), asyncio.Lock(), asyncio.Lock()
         sync_seed_companies(companies())
         # Jobs left "applying" by a previous run that was stopped mid-job would otherwise never be retried.
         stuck = db.Job.update(status="queued", status_reason="retry after restart").where(
@@ -68,6 +71,21 @@ class Agent:
             if outcomes:
                 log.info("Apply cycle: %s", outcomes)
             return outcomes
+
+    async def outreach_cycle(self, dry_run: bool = False, force: bool = False) -> OutreachReport | None:
+        if (db.is_paused() and not force) or self.outreach_lock.locked():
+            return None
+        async with self.outreach_lock:
+            report = await self.outreach.cycle(dry_run=dry_run)
+            if report.scanned:
+                log.info("Outreach scanned %d sites, %d emails found: %s", len(report.scanned), report.found,
+                         "; ".join(report.scanned))
+            if report.note.startswith(("send failed", "follow-up failed")):
+                await self.alert_once("outreach_send", f"Cold email {report.note}", 6)
+            if report.search_blocked:
+                await self.alert_once("ddg_blocked", "Web search (DuckDuckGo) is rate-limiting; company website "
+                                      "lookup paused for 3h. Sites known from job listings are still scanned.", 12)
+            return report
 
     # ---------- health ----------
     async def alert_once(self, key: str, message: str, hours: float) -> None:

@@ -93,12 +93,27 @@ class SchedulerCfg(BaseModel):
 class LlmCfg(BaseModel):
     timeout_seconds: int = 240
     temperature: float = 0.3
-    num_ctx: int = 8192
+    num_ctx: int = 4096
+    num_predict: int = 1200
+    keep_alive: str = "30m"
 
 
 class SponsorCfg(BaseModel):
     enabled: bool = True
     refresh_days: int = 7
+
+
+class OutreachCfg(BaseModel):
+    enabled: bool = True
+    max_per_day: int = 15
+    min_gap_minutes: int = 20
+    followup_days: int = 7
+    use_llm: bool = True
+    web_search: bool = True
+    domains_per_cycle: int = 10
+    named_contacts: bool = True
+    exclude_countries: list[str] = ["IN"]
+    interval_minutes: int = 20
 
 
 class AppConfig(BaseModel):
@@ -109,6 +124,7 @@ class AppConfig(BaseModel):
     scheduler: SchedulerCfg = SchedulerCfg()
     llm: LlmCfg = LlmCfg()
     sponsor_registers: SponsorCfg = SponsorCfg()
+    outreach: OutreachCfg = OutreachCfg()
 
 
 class Role(BaseModel):

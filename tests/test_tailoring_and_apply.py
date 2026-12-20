@@ -43,7 +43,6 @@ def test_sanitize(prof):
 
 def test_tailor_with_fake_llm(prof, tmp_path):
     llm = FakeLLM([
-        {"required_skills": ["Python", "Kafka"], "keywords": ["Kafka"]},
         {"summary": "Backend engineer with 3 years of Python and Kafka.", "skills": ["Kafka", "Python", "Golang"],
          "experience": [{"index": 0, "bullets": ["Built Kafka-backed Django REST APIs serving 2M requests/day.",
                                                  "Reduced AWS spend 30% by containerising with Docker."]}],
