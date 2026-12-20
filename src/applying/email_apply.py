@@ -90,7 +90,50 @@ def _send(secrets: Secrets, to: str, subject: str, body: str, attachment: Path |
         except (OSError, smtplib.SMTPException) as exc:
             log.warning("SMTP port %s failed (%s), trying next port", port, exc)
             last_error = exc
+    if isinstance(last_error, (smtplib.SMTPServerDisconnected, ConnectionError, TimeoutError)):
+        raise SmtpBlocked("Gmail connection was cut on ports 587 and 465. This network is most likely blocking or "
+                          "inspecting email traffic (common on office/VPN networks). Run python main.py --mode "
+                          "test-email for a diagnosis.") from last_error
     raise last_error
+
+
+class SmtpBlocked(RuntimeError):
+    pass
+
+
+def diagnose(secrets: Secrets) -> list[str]:
+    """Plain-language checks for why Gmail sending fails: credentials format, reachability, TLS interception."""
+    import socket
+    import ssl
+
+    out = []
+    password = secrets.gmail_app_password.replace(" ", "")
+    if not secrets.gmail_address.lower().endswith(("@gmail.com", "@googlemail.com")):
+        out.append(f"! GMAIL_ADDRESS '{secrets.gmail_address}' is not a Gmail address.")
+    if len(password) != 16 or not password.isalpha():
+        out.append("! GMAIL_APP_PASSWORD should be the 16-letter App Password (Google Account > Security > "
+                   "App passwords), not your normal Gmail password.")
+    for port in (465, 587):
+        try:
+            with socket.create_connection(("smtp.gmail.com", port), timeout=15) as sock:
+                if port == 465:
+                    with ssl.create_default_context().wrap_socket(sock, server_hostname="smtp.gmail.com") as tls:
+                        issuer = dict(x[0] for x in tls.getpeercert()["issuer"]).get("organizationName", "?")
+                else:
+                    smtp = smtplib.SMTP()
+                    smtp.sock, smtp.file = sock, None
+                    smtp.getreply()
+                    smtp.ehlo()
+                    smtp.starttls(context=ssl.create_default_context())
+                    issuer = dict(x[0] for x in smtp.sock.getpeercert()["issuer"]).get("organizationName", "?")
+            verdict = "OK (Google)" if "google" in issuer.lower() else \
+                f"INTERCEPTED: certificate issued by '{issuer}', not Google - this network inspects email traffic"
+            out.append(f"port {port}: reachable, TLS {verdict}")
+        except ssl.SSLCertVerificationError as exc:
+            out.append(f"port {port}: TLS certificate not trusted ({exc.verify_message}) - network intercepts email")
+        except (OSError, smtplib.SMTPException) as exc:
+            out.append(f"port {port}: cannot connect ({type(exc).__name__}: {exc}) - port blocked on this network")
+    return out
 
 
 def _smtp_send(secrets: Secrets, msg: EmailMessage, port: int) -> None:

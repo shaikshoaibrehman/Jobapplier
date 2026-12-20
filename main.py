@@ -143,7 +143,11 @@ async def test_email(agent, args) -> None:
     path = docx_builder.build(t, prof, RESUME_DIR / "test_base_resume.docx")
     job = SimpleNamespace(title="Test Role", company="Test Company", location_raw="London, UK")
     subject, body = await email_apply.compose(agent.llm, prof, job, t.years_text, [])
-    msg_id = await email_apply.send(s, s.gmail_address, f"[TEST] {subject}", body, path)
+    try:
+        msg_id = await email_apply.send(s, s.gmail_address, f"[TEST] {subject}", body, path)
+    except Exception as exc:
+        print_email_diagnosis(exc)
+        return
     print(f"Sent test email to {s.gmail_address} (Message-ID {msg_id})\n\n{subject}\n\n{body}")
 
 
@@ -171,8 +175,22 @@ async def test_outreach(agent) -> None:
     years = agent.applier.tailor.base(None).years_text
     subject, body = await composer.compose(agent.llm, agent.prof, "Example Corp", "A software company in London.",
                                            ["Python Developer"], years, agent.cfg.outreach.use_llm)
-    msg_id = await email_apply.send(s, s.gmail_address, f"[TEST] {subject}", body, agent.outreach.default_resume())
+    try:
+        msg_id = await email_apply.send(s, s.gmail_address, f"[TEST] {subject}", body, agent.outreach.default_resume())
+    except Exception as exc:
+        print_email_diagnosis(exc)
+        return
     print(f"Sent test cold email to {s.gmail_address} (Message-ID {msg_id})\n\n{subject}\n\n{body}")
+
+
+def print_email_diagnosis(exc: Exception) -> None:
+    from src.applying import email_apply
+
+    print(f"\nEMAIL FAILED: {type(exc).__name__}: {exc}\n\nDiagnosis:")
+    for line in email_apply.diagnose(secrets()):
+        print(f"  {line}")
+    print("\nIf a port says INTERCEPTED / blocked: run the agent on home Wi-Fi or a phone hotspot (off VPN).\n"
+          "If it says '535 ... not accepted': create a new Gmail App Password and put it in .env.")
 
 
 async def run_once(args) -> None:
