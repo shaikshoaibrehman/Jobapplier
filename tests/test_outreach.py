@@ -252,3 +252,59 @@ def test_default_resume_rebuilt_when_missing(memdb, prof, monkeypatch, tmp_path)
     monkeypatch.setattr(campaign, "DEFAULT_RESUME_DIR", tmp_path)
     path = o.default_resume()
     assert path.exists() and path.suffix == ".docx" and TailorCfg  # noqa: B015
+
+
+# ---------- Telegram on/off switches ----------
+def test_switches_default_on_and_persist(memdb):
+    assert db.switch_on("coldemail") and db.switch_on("applyemail")
+    db.set_switch("coldemail", False)
+    assert not db.switch_on("coldemail") and db.switch_on("applyemail")
+    db.set_switch("coldemail", True)
+    assert db.switch_on("coldemail")
+
+
+def test_coldemail_off_skips_outreach_cycle(memdb, prof):
+    from src.agent import Agent
+
+    agent = Agent.__new__(Agent)
+    agent.outreach_lock = asyncio.Lock()
+    ran = []
+
+    class FakeOutreach:
+        async def cycle(self, dry_run=False):
+            ran.append(1)
+            return campaign.OutreachReport()
+
+    agent.outreach = FakeOutreach()
+    db.set_switch("coldemail", False)
+    assert asyncio.run(agent.outreach_cycle()) is None and not ran
+    db.set_switch("coldemail", True)
+    asyncio.run(agent.outreach_cycle())
+    assert ran == [1]
+
+
+def test_applyemail_off_hands_email_jobs_to_you(memdb, prof, answers, monkeypatch):
+    from src.applying import orchestrator as apply_mod
+    from src.applying.resolver import Resolution
+
+    job = db.Job.create(source="linkedin", fingerprint="e", url="u", title="T", company="Acme", relevance=0.9)
+
+    async def fake_resolve(j):
+        return Resolution("email", email="hr@acme.com", url="u")
+
+    async def fake_prepare(j, tailor, pdf):
+        return None
+
+    reasons = []
+
+    async def fake_manual(self, j, resume, reason, url, screenshot=None, *, dry_run):
+        reasons.append(reason)
+        return "manual"
+
+    monkeypatch.setattr(apply_mod, "resolve", fake_resolve)
+    monkeypatch.setattr(apply_mod, "prepare_resume", fake_prepare)
+    monkeypatch.setattr(apply_mod.ApplyOrchestrator, "_manual", fake_manual)
+    db.set_switch("applyemail", False)
+    orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, None)
+    assert asyncio.run(orch.process(job)) == "manual"
+    assert "hr@acme.com" in reasons[0] and "/applyemail on" in reasons[0]

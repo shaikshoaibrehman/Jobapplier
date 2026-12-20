@@ -206,6 +206,15 @@ def is_paused() -> bool:
     return get_setting("paused", "0") == "1"
 
 
+def switch_on(name: str) -> bool:
+    """Telegram on/off switches (coldemail, applyemail); on unless switched off. Survive restarts."""
+    return get_setting(f"switch:{name}", "1") == "1"
+
+
+def set_switch(name: str, on: bool) -> None:
+    set_setting(f"switch:{name}", "1" if on else "0")
+
+
 def day_start() -> dt.datetime:
     return utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
 

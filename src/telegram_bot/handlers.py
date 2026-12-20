@@ -26,6 +26,8 @@ HELP = """<b>Job Applier Agent</b>
 /apply – run an apply cycle now
 /outreach – cold emails to HR: stats + last 10
 /optout &lt;email or domain&gt; – never cold-email them again
+/coldemail on|off – start / stop cold emails to HR
+/applyemail on|off – start / stop job-application emails (off = sent to you as manual applies)
 /pause, /resume – stop / restart the scheduler (incl. cold emails)
 /digest – daily summary now
 /stats [days] – funnel stats
@@ -86,7 +88,9 @@ async def status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         f"🕐 Last search: {local_time(last) if (last := db.get_setting('last_search_at')) else 'never'}\n"
         f"⏳ Queued: {q('queued')}  |  📬 Manual pending: {q('manual_pending')}\n"
         f"✅ Applied today: {db.count_applications_since(db.day_start())}/{agent.cfg.apply.max_per_day}\n"
-        f"🏢 ATS boards tracked: {db.AtsCompany.select().where(db.AtsCompany.active == True).count()}"  # noqa: E712
+        f"🏢 ATS boards tracked: {db.AtsCompany.select().where(db.AtsCompany.active == True).count()}\n"  # noqa: E712
+        f"📨 Cold emails: {'ON' if db.switch_on('coldemail') else 'OFF'} (/coldemail)  |  "
+        f"📧 Application emails: {'ON' if db.switch_on('applyemail') else 'OFF'} (/applyemail)"
     ))
 
 
@@ -238,6 +242,34 @@ async def outreach(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     ))
 
 
+SWITCHES = {
+    "coldemail": ("📨 Cold emails to HR", "No cold emails will be sent; finding HR emails also stops."),
+    "applyemail": ("📧 Job-application emails", "Jobs that ask for an emailed CV come to you as manual applies."),
+}
+
+
+async def _switch(update: Update, ctx: ContextTypes.DEFAULT_TYPE, name: str) -> None:
+    label, off_note = SWITCHES[name]
+    arg = (ctx.args[0].lower() if ctx.args else "")
+    if arg in ("on", "off"):
+        db.set_switch(name, arg == "on")
+    state = db.switch_on(name)
+    text = f"{label}: <b>{'ON ✅' if state else 'OFF ⏸'}</b>"
+    if arg not in ("on", "off"):
+        text += f"\nUse /{name} on or /{name} off"
+    elif not state:
+        text += f"\n{off_note}\nTurn back on with /{name} on"
+    await _reply(update, text)
+
+
+async def coldemail(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _switch(update, ctx, "coldemail")
+
+
+async def applyemail(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _switch(update, ctx, "applyemail")
+
+
 async def optout(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     from src.outreach.campaign import opt_out
 
@@ -281,7 +313,7 @@ def register(app: Application, chat_id: str) -> None:
         "start": start, "help": help_cmd, "status": status, "jobs": jobs, "applied": applied, "emails": emails,
         "pending": pending, "approve": approve, "reject": reject, "cv": cv, "search": search_now, "apply": apply_now,
         "pause": pause, "resume": resume, "digest": digest, "stats": stats, "settings": settings,
-        "outreach": outreach, "optout": optout,
+        "outreach": outreach, "optout": optout, "coldemail": coldemail, "applyemail": applyemail,
     }
     for name, handler in commands.items():
         app.add_handler(CommandHandler(name, handler, filters=only_me))

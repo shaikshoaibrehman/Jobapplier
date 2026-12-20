@@ -72,6 +72,9 @@ class ApplyOrchestrator:
             if resolution.method == "ats" and resolution.ats in self.cfg.apply.ats_enabled:
                 return await self._apply_ats(job, resume, resolution, dry_run)
             if resolution.method == "email" and self.cfg.apply.email_enabled:
+                if not db.switch_on("applyemail"):
+                    return await self._manual(job, resume, f"email applying is off (/applyemail on) - send your "
+                                              f"resume to {resolution.email}", resolution.url, dry_run=dry_run)
                 return await self._apply_email(job, resume, resolution, dry_run)
             reason = resolution.reason or (f"{resolution.ats} disabled in config" if resolution.ats else "manual")
             return await self._manual(job, resume, reason, resolution.url, dry_run=dry_run)

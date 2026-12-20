@@ -73,7 +73,7 @@ class Agent:
             return outcomes
 
     async def outreach_cycle(self, dry_run: bool = False, force: bool = False) -> OutreachReport | None:
-        if (db.is_paused() and not force) or self.outreach_lock.locked():
+        if ((db.is_paused() or not db.switch_on("coldemail")) and not force) or self.outreach_lock.locked():
             return None
         async with self.outreach_lock:
             report = await self.outreach.cycle(dry_run=dry_run)
