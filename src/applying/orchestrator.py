@@ -49,13 +49,12 @@ class ApplyOrchestrator:
                     .limit(self.cfg.apply.batch_size))
         outcomes = []
         for job in jobs:
-            if not dry_run and self._daily_cap_left() <= 0:
-                log.info("Daily application cap reached (%d)", self.cfg.apply.max_per_day)
-                break
-            outcomes.append(f"#{job.id} {job.company}: {await self.process(job, dry_run)}")
+            # The daily cap limits automatic submissions only; manual handoffs (resume + link) keep flowing.
+            capped = not dry_run and self._daily_cap_left() <= 0
+            outcomes.append(f"#{job.id} {job.company}: {await self.process(job, dry_run, capped)}")
         return outcomes
 
-    async def process(self, job: db.Job, dry_run: bool = False) -> str:
+    async def process(self, job: db.Job, dry_run: bool = False, capped: bool = False) -> str:
         if self._company_capped(job.company) and not dry_run:
             job.set_status("ignored", f"company cap ({self.cfg.apply.max_per_company_30d} per 30 days) reached")
             return "skipped (company cap)"
@@ -64,6 +63,9 @@ class ApplyOrchestrator:
         try:
             resolution = await resolve(job)
             job.save()
+            if capped and resolution.method in ("ats", "email"):
+                job.set_status("deferred", f"daily auto-apply cap ({self.cfg.apply.max_per_day}) reached, retry tomorrow")
+                return "deferred (daily cap)"
             resume = await prepare_resume(job, self.tailor, self.cfg.tailoring.generate_pdf)
             if job.relevance < self.cfg.apply.min_relevance_to_auto_apply:
                 return await self._manual(job, resume, f"match {job.relevance:.0%} below auto-apply threshold", resolution.url, dry_run=dry_run)

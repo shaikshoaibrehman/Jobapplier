@@ -95,7 +95,9 @@ tailoring:
 
 scheduler:
   search_interval_minutes: 60
-  apply_interval_minutes: 20
+  # Short on purpose: a new apply batch starts within 5 min of the previous one finishing (never two at once),
+  # so the queue is worked through continuously. The local LLM is the real speed limit.
+  apply_interval_minutes: 5
   digest_time: "08:00"
   timezone: "Asia/Kolkata"
   health_no_jobs_hours: 6

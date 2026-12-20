@@ -254,3 +254,36 @@ def test_board_prefilter_keeps_python_jobs_with_other_titles(prof):
     assert s.title_ok("Data Scientist", "We use Python and PyTorch")
     assert not s.title_ok("Office Manager", "We use Python")
     assert s.title_ok("Backend Engineer")
+
+
+# ---------- queue keeps moving ----------
+def test_daily_cap_defers_auto_applies_but_manual_handoffs_continue(memdb, prof, answers, monkeypatch):
+    from src.applying import orchestrator as apply_mod
+    from src.applying.resolver import Resolution
+
+    cfg = AppConfig.model_validate({"apply": {"max_per_day": 1}})
+    done = db.Job.create(source="greenhouse", fingerprint="d", url="d", title="T", company="Done", status="applied")
+    db.Application.create(job=done, method="ats", status="submitted", company="Done")
+    ats_job = db.Job.create(source="greenhouse", fingerprint="a", url="a", title="T", company="A",
+                            ats_type="greenhouse", relevance=0.9)
+    li_job = db.Job.create(source="linkedin", fingerprint="b", url="b", title="T", company="B", relevance=0.9)
+
+    async def fake_resolve(job):
+        return Resolution("ats", "greenhouse", "u") if job.id == ats_job.id else Resolution("manual", "linkedin", "u")
+
+    handed = []
+
+    async def fake_manual(self, job, resume, reason, url, screenshot=None, *, dry_run):
+        handed.append(job.id)
+        return "manual"
+
+    async def fake_prepare(job, tailor, pdf):
+        return None
+
+    monkeypatch.setattr(apply_mod, "resolve", fake_resolve)
+    monkeypatch.setattr(apply_mod, "prepare_resume", fake_prepare)
+    monkeypatch.setattr(apply_mod.ApplyOrchestrator, "_manual", fake_manual)
+    orch = apply_mod.ApplyOrchestrator(cfg, prof, answers, None, None, None)
+    asyncio.run(orch.run_cycle())
+    assert db.Job.get_by_id(ats_job.id).status == "deferred"
+    assert handed == [li_job.id]  # manual handoff still sent despite the cap

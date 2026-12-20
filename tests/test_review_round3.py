@@ -56,7 +56,7 @@ def test_explicit_job_ids_never_reapply(memdb, prof, answers, monkeypatch):
     failed = db.Job.create(source="x", fingerprint="b", url="u2", title="T", company="B", status="failed")
     processed = []
 
-    async def fake_process(self, job, dry_run=False):
+    async def fake_process(self, job, dry_run=False, capped=False):
         processed.append(job.id)
         return "ok"
 

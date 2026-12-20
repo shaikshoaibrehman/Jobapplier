@@ -34,6 +34,11 @@ class Agent:
         self.applier = ApplyOrchestrator(self.cfg, self.prof, answers(), self.secrets, self.llm, notifier)
         self.search_lock, self.apply_lock = asyncio.Lock(), asyncio.Lock()
         sync_seed_companies(companies())
+        # Jobs left "applying" by a previous run that was stopped mid-job would otherwise never be retried.
+        stuck = db.Job.update(status="queued", status_reason="retry after restart").where(
+            db.Job.status == "applying").execute()
+        if stuck:
+            log.info("Re-queued %d job(s) interrupted by the last shutdown", stuck)
 
     # ---------- cycles ----------
     async def search_cycle(self, dry_run: bool = False, force: bool = False) -> SearchReport | None:
