@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
+import logging
+import os
+import shutil
+import sqlite3
 from pathlib import Path
 
 import yaml
@@ -10,7 +14,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = ROOT / "config"
-DATA_DIR = ROOT / "data"
+# The agent's memory (which jobs were seen / applied / sent) lives OUTSIDE the code folder, so unzipping an
+# update into a new folder never wipes it, and outside OneDrive, whose syncing can corrupt SQLite files.
+# Override with the JOBAPPLIER_DATA_DIR environment variable.
+DATA_DIR = Path(os.environ.get("JOBAPPLIER_DATA_DIR") or Path.home() / ".jobapplier")
+LEGACY_DATA_DIR = ROOT / "data"
 DB_PATH = DATA_DIR / "jobs.db"
 SPONSOR_DIR = DATA_DIR / "sponsors"
 BROWSER_DIR = DATA_DIR / "browser"
@@ -256,3 +264,22 @@ def companies() -> dict[str, list[str]]:
 def ensure_dirs() -> None:
     for d in (DATA_DIR, SPONSOR_DIR, BROWSER_DIR, RESUME_DIR, LOG_DIR, SCREENSHOT_DIR):
         d.mkdir(parents=True, exist_ok=True)
+    migrate_legacy_data()
+
+
+def migrate_legacy_data(legacy: Path = LEGACY_DATA_DIR, target: Path = DATA_DIR) -> bool:
+    """One-time copy of an old <code folder>/data/jobs.db to the new location (keeps all job history)."""
+    old_db, new_db = legacy / "jobs.db", target / "jobs.db"
+    if new_db.exists() or not old_db.exists() or old_db.resolve() == new_db.resolve():
+        return False
+    target.mkdir(parents=True, exist_ok=True)
+    src, dst = sqlite3.connect(old_db), sqlite3.connect(new_db)
+    try:
+        src.backup(dst)  # consistent copy, including anything still in the WAL file
+    finally:
+        src.close()
+        dst.close()
+    if (legacy / "sponsors").exists() and not any((target / "sponsors").glob("*.txt")):
+        shutil.copytree(legacy / "sponsors", target / "sponsors", dirs_exist_ok=True)
+    logging.getLogger(__name__).info("Moved job history from %s to %s", old_db, new_db)
+    return True

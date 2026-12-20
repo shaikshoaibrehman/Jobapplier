@@ -55,6 +55,10 @@ pytest -q                                     # unit + pipeline + browser-form t
 To keep it running on Windows, use Task Scheduler: action `C:\path\to\.venv\Scripts\python.exe`, arguments
 `main.py --mode all`, "start in" the project folder, trigger "At log on", and "restart on failure".
 
+## Where the agent's memory lives
+
+The record of every job seen, applied to or sent to you is kept in `C:\Users\<you>\.jobapplier\jobs.db`. That's outside the code folder, so unzipping an update anywhere never resets it, and outside OneDrive. Jobs that were applied to or sent to you are never sent again, even after a restart. An old `data/jobs.db` from an earlier version is copied there automatically the first time. To start completely fresh, delete that file.
+
 ## Cold emails to HR (outreach)
 
 **Off by default.** Turn it on from Telegram with `/coldemail on`, and off with `/coldemail off`. When on, it runs next to search/apply every 20 min:

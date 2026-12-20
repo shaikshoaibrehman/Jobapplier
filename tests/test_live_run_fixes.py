@@ -287,3 +287,30 @@ def test_daily_cap_defers_auto_applies_but_manual_handoffs_continue(memdb, prof,
     asyncio.run(orch.run_cycle())
     assert db.Job.get_by_id(ats_job.id).status == "deferred"
     assert handed == [li_job.id]  # manual handoff still sent despite the cap
+
+
+# ---------- memory survives restarts / updates ----------
+def test_legacy_database_is_copied_to_new_location(tmp_path):
+    from src.config import migrate_legacy_data
+
+    legacy, target = tmp_path / "code" / "data", tmp_path / "home" / ".jobapplier"
+    db.init_db(legacy / "jobs.db")
+    db.Job.create(source="x", fingerprint="f", url="u", title="T", company="A", status="applied")
+    db.db.close()
+    assert migrate_legacy_data(legacy, target)
+    db.init_db(target / "jobs.db")
+    assert db.Job.get().status == "applied"
+    db.db.close()
+    assert not migrate_legacy_data(legacy, target)  # only once, never overwrites
+
+
+def test_role_already_handled_is_not_processed_again(memdb, prof, answers):
+    from src.applying import orchestrator as apply_mod
+
+    db.Job.create(source="linkedin", fingerprint="a", url="a", title="Python Developer", company="Acme",
+                  role_key="k", status="manual_pending")
+    again = db.Job.create(source="indeed", fingerprint="b", url="b", title="Python Developer", company="Acme",
+                          role_key="k", status="queued")
+    orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, None)
+    assert asyncio.run(orch.process(again)).startswith("skipped (already handled")
+    assert db.Job.get_by_id(again.id).status == "filtered"

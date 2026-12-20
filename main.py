@@ -47,7 +47,11 @@ def run_forever(with_scheduler: bool) -> None:
     from src.telegram_bot.handlers import register
 
     async def on_start(application: Application) -> None:
-        await agent.notifier.text("🤖 Job Applier Agent started. /status for health, /help for commands.")
+        J = db.Job
+        handled = J.select().where(J.status.in_(["applied", "email_sent", "manual_pending", "manual_done"])).count()
+        await agent.notifier.text(
+            f"🤖 Job Applier Agent started.\n🧠 Memory: {J.select().count()} jobs seen, {handled} already applied/sent "
+            f"to you (these are never sent again).\n/status for health, /help for commands.")
 
     app = Application.builder().token(s.telegram_bot_token).post_init(on_start).build()
     agent = build_agent(app.bot)
@@ -237,6 +241,7 @@ def main() -> None:
     setup_logging(logging.DEBUG if args.verbose else logging.INFO)
     ensure_dirs()
     db.init_db(DB_PATH)
+    log.info("Job memory (database): %s - %d jobs", DB_PATH, db.Job.select().count())
     if args.mode in ("all", "bot"):
         run_forever(with_scheduler=args.mode == "all")
     else:

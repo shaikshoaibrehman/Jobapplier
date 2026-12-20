@@ -6,7 +6,8 @@
 - Smoke: `.venv\Scripts\python main.py --mode search --dry-run`.
 - Layout: `src/sources` (job sources), `src/filtering` (location/visa/relevance), `src/tailoring` (LLM resume + DOCX),
   `src/applying` (resolver, Playwright form engine, email, orchestrator), `src/telegram_bot`, `src/agent.py` (wiring),
-  `main.py` (CLI + scheduler). DB is SQLite via peewee (`data/jobs.db`).
+  `main.py` (CLI + scheduler). DB is SQLite via peewee at `~/.jobapplier/jobs.db` (outside the code folder and
+  OneDrive; override with `JOBAPPLIER_DATA_DIR`). An old `<code>/data/jobs.db` is copied there once on start.
 - Config: `config/*.yaml`, secrets in `.env` (never commit). Profile YAML is the single source of truth for resumes.
 - `src/outreach` = cold emails to HR (domains -> finder -> composer -> campaign; mailbox = IMAP bounces/replies).
   Never guess email addresses; one email per company domain; opt-out line in every email.

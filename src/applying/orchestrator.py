@@ -19,6 +19,7 @@ from src.telegram_bot.notifier import Notifier
 log = logging.getLogger(__name__)
 
 TERMINAL_STATUSES = ["applied", "email_sent", "manual_done", "ignored"]
+HANDLED_STATUSES = ["applied", "email_sent", "manual_pending", "manual_done", "ignored"]
 
 
 class ApplyOrchestrator:
@@ -30,6 +31,14 @@ class ApplyOrchestrator:
 
     def _daily_cap_left(self) -> int:
         return self.cfg.apply.max_per_day - db.count_applications_since(db.day_start())
+
+    @staticmethod
+    def _already_handled(job: db.Job) -> db.Job | None:
+        """Last safety net: never apply to / send you a role that another job row already covered."""
+        if not job.role_key:
+            return None
+        return db.Job.get_or_none(db.Job.role_key == job.role_key, db.Job.id != job.id,
+                                  db.Job.status.in_(HANDLED_STATUSES))
 
     def _company_capped(self, company: str) -> bool:
         since = db.utcnow() - dt.timedelta(days=30)
@@ -58,6 +67,9 @@ class ApplyOrchestrator:
         if self._company_capped(job.company) and not dry_run:
             job.set_status("ignored", f"company cap ({self.cfg.apply.max_per_company_30d} per 30 days) reached")
             return "skipped (company cap)"
+        if done := self._already_handled(job):
+            job.set_status("filtered", f"duplicate: same role already {done.status} as #{done.id}")
+            return f"skipped (already handled as #{done.id})"
         job.set_status("applying")
         resume = None
         try:
