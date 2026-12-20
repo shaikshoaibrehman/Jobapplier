@@ -379,3 +379,17 @@ def test_any_missing_column_is_added_to_old_database(tmp_path):
     assert db.Job.get_by_id(job.id).final_url == "https://x"
     db.OutreachContact.create(email="a@b.com", domain="b.com", followup_at=db.utcnow())
     db.db.close()
+
+
+def test_nullable_column_handles_foreign_keys():
+    from peewee import CharField, ForeignKeyField, IntegerField
+
+    fk = db.nullable_column(ForeignKeyField(db.Job))
+    assert isinstance(fk, IntegerField) and fk.null
+    assert isinstance(db.nullable_column(CharField()), CharField)
+
+    class NeedsArgs(CharField):
+        def __init__(self, required, **kw):
+            super().__init__(**kw)
+
+    assert db.nullable_column(NeedsArgs("x")) is None

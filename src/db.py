@@ -194,11 +194,27 @@ def _add_missing_columns() -> set[str]:
         existing = {c.name for c in db.get_columns(table)}
         missing = [f for f in model._meta.sorted_fields if f.column_name not in existing and f.name != "id"]
         for f in missing:
-            migrate(migrator.add_column(table, f.column_name, f.__class__(null=True)))
+            column = nullable_column(f)
+            if column is None:
+                log.warning("Database upgrade: can't auto-add %s.%s (%s); add it manually",
+                            table, f.column_name, type(f).__name__)
+                continue
+            migrate(migrator.add_column(table, f.column_name, column))
             log.info("Database upgraded: added %s.%s", table, f.column_name)
             if table == "job":
                 added.add(f.column_name)
     return added
+
+
+def nullable_column(field):
+    """A nullable column of the same storage type, for ALTER TABLE ADD COLUMN.
+    Foreign keys become plain integers: that is how SQLite stores them, and it can't add the constraint later."""
+    if isinstance(field, ForeignKeyField):
+        return IntegerField(null=True)
+    try:
+        return field.__class__(null=True)
+    except TypeError:  # field types with required constructor arguments
+        return None
 
 
 def get_setting(key: str, default: str = "") -> str:
