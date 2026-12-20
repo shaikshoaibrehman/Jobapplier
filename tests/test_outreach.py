@@ -250,7 +250,7 @@ def test_composer_template_has_visa_note_and_opt_out(prof):
 def test_default_resume_rebuilt_when_missing(memdb, prof, monkeypatch, tmp_path):
     o, _ = _outreach(prof)
     monkeypatch.setattr(campaign, "DEFAULT_RESUME_DIR", tmp_path)
-    path = o.default_resume()
+    path = asyncio.run(o.default_resume())
     assert path.exists() and path.suffix == ".docx" and TailorCfg  # noqa: B015
 
 
@@ -308,3 +308,74 @@ def test_applyemail_off_hands_email_jobs_to_you(memdb, prof, answers, monkeypatc
     orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, None)
     assert asyncio.run(orch.process(job)) == "manual"
     assert "hr@acme.com" in reasons[0] and "/applyemail on" in reasons[0]
+
+
+# ---------- review round 7 ----------
+def test_recipient_refused_is_not_retried_on_other_port(monkeypatch, tmp_path):
+    from src.applying import email_apply
+    from src.config import Secrets
+
+    tried = []
+
+    def refused(secrets, msg, port):
+        tried.append(port)
+        raise smtplib.SMTPRecipientsRefused({"x@acme.com": (550, b"no such user")})
+
+    monkeypatch.setattr(email_apply, "_smtp_send", refused)
+    with pytest.raises(smtplib.SMTPRecipientsRefused):
+        email_apply._send(Secrets(gmail_address="me@gmail.com", gmail_app_password="x"), "x@acme.com", "s", "b", None)
+    assert tried == [587]
+
+
+def test_default_resume_does_not_block_event_loop(memdb, prof, monkeypatch, tmp_path):
+    import threading
+
+    o, _ = _outreach(prof)
+    monkeypatch.setattr(campaign, "DEFAULT_RESUME_DIR", tmp_path)
+    main_thread = threading.get_ident()
+    threads = []
+    original = campaign.docx_builder.build
+
+    def build(*a, **k):
+        threads.append(threading.get_ident())
+        return original(*a, **k)
+
+    monkeypatch.setattr(campaign.docx_builder, "build", build)
+    asyncio.run(o.default_resume())
+    assert threads and threads[0] != main_thread
+
+
+def test_bounce_burst_reported(memdb, prof, monkeypatch, tmp_path):
+    o, _ = _outreach(prof)
+    monkeypatch.setattr(campaign, "DEFAULT_RESUME_DIR", tmp_path)
+
+    async def refused(secrets, to, subject, body, attachment, in_reply_to=None):
+        raise smtplib.SMTPRecipientsRefused({to: (550, b"no")})
+
+    monkeypatch.setattr(campaign.email_apply, "send", refused)
+    for name in ("acme", "globex", "initech"):
+        _contact(f"careers@{name}.com", domain=f"{name}.com")
+    report = campaign.OutreachReport()
+    asyncio.run(o._send_next(report))
+    assert report.bounced == 3 and "3 address(es) bounced" in report.note
+
+
+def test_any_missing_column_is_added_to_old_database(tmp_path):
+    """Covers the reviewer's worry about final_url: a DB missing any model column upgrades itself."""
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    db.init_db(path)
+    db.db.close()
+    con = sqlite3.connect(path)
+    for col in ("final_url", "company_domain", "role_key"):
+        con.execute(f"DROP INDEX IF EXISTS job_{col}")
+        con.execute(f"ALTER TABLE job DROP COLUMN {col}")
+    con.execute("ALTER TABLE outreachcontact DROP COLUMN followup_at")
+    con.commit()
+    con.close()
+    db.init_db(path)
+    job = db.Job.create(source="x", fingerprint="f", url="u", title="T", company="A", final_url="https://x")
+    assert db.Job.get_by_id(job.id).final_url == "https://x"
+    db.OutreachContact.create(email="a@b.com", domain="b.com", followup_at=db.utcnow())
+    db.db.close()

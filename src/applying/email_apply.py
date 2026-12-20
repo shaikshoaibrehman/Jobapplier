@@ -85,8 +85,9 @@ def _send(secrets: Secrets, to: str, subject: str, body: str, attachment: Path |
         try:
             _smtp_send(secrets, msg, port)
             return msg["Message-ID"]
-        except smtplib.SMTPAuthenticationError:
-            raise
+        except (smtplib.SMTPAuthenticationError, smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused,
+                smtplib.SMTPDataError):
+            raise  # answers from Gmail itself: another port gives the same answer
         except (OSError, smtplib.SMTPException) as exc:
             log.warning("SMTP port %s failed (%s), trying next port", port, exc)
             last_error = exc

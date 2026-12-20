@@ -82,6 +82,10 @@ class Agent:
                          "; ".join(report.scanned))
             if report.note.startswith(("send failed", "follow-up failed")):
                 await self.alert_once("outreach_send", f"Cold email {report.note}", 6)
+            if report.bounced >= 3:
+                await self.alert_once("outreach_bounces", f"{report.bounced} cold emails bounced in one cycle. "
+                                      "Bounces hurt your Gmail reputation; consider /coldemail off and checking "
+                                      "/outreach.", 6)
             if report.search_blocked:
                 await self.alert_once("ddg_blocked", "Web search (DuckDuckGo) is rate-limiting; company website "
                                       "lookup paused for 3h. Sites known from job listings are still scanned.", 12)

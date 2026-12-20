@@ -176,7 +176,7 @@ async def test_outreach(agent) -> None:
     subject, body = await composer.compose(agent.llm, agent.prof, "Example Corp", "A software company in London.",
                                            ["Python Developer"], years, agent.cfg.outreach.use_llm)
     try:
-        msg_id = await email_apply.send(s, s.gmail_address, f"[TEST] {subject}", body, agent.outreach.default_resume())
+        msg_id = await email_apply.send(s, s.gmail_address, f"[TEST] {subject}", body, await agent.outreach.default_resume())
     except Exception as exc:
         print_email_diagnosis(exc)
         return

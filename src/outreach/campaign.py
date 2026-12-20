@@ -51,7 +51,12 @@ class Outreach:
         self.oc = cfg.outreach
 
     # ---------- default resume ----------
-    def default_resume(self) -> Path:
+    async def default_resume(self) -> Path:
+        """Built in a worker thread: PDF conversion drives Word and can take 10-30 s, which must not freeze the
+        event loop (Telegram, search and apply share it)."""
+        return await asyncio.to_thread(self._default_resume_sync)
+
+    def _default_resume_sync(self) -> Path:
         """Built from profile.yaml; rebuilt whenever profile.yaml changes."""
         docx = DEFAULT_RESUME_DIR / f"{safe_filename(self.prof.name, 40)}_Resume.docx"
         profile_file = CONFIG_DIR / "profile.yaml"
@@ -231,7 +236,8 @@ class Outreach:
             d = db.OutreachDomain.get_or_none(db.OutreachDomain.domain == contact.domain)
             subject, body = await self._compose(contact, d)
             try:
-                message_id = await email_apply.send(self.secrets, contact.email, subject, body, self.default_resume())
+                message_id = await email_apply.send(self.secrets, contact.email, subject, body,
+                                                    await self.default_resume())
             except smtplib.SMTPRecipientsRefused as exc:
                 contact.status, contact.error = "bounced", str(exc)[:300]
                 contact.save()
@@ -248,7 +254,8 @@ class Outreach:
             report.sent.append(contact)
             await self.notifier.outreach_sent(contact, followup=False)
             return
-        report.note = "no new contacts to email yet"
+        report.note = (f"{report.bounced} address(es) bounced, nothing sent this cycle" if report.bounced
+                       else "no new contacts to email yet")
 
     # ---------- inbox ----------
     async def _check_mailbox(self, report: OutreachReport) -> None:
@@ -262,15 +269,18 @@ class Outreach:
             log.warning("Gmail inbox check failed: %s", exc)
             return
         events = mailbox.classify(messages, {c.email for c in waiting})
-        by_domain = {domains.base_domain(c.domain): c for c in waiting}
+        by_domain: dict[str, list[db.OutreachContact]] = {}
+        for c in sorted(waiting, key=lambda w: w.sent_at or db.utcnow(), reverse=True):
+            by_domain.setdefault(domains.base_domain(c.domain), []).append(c)  # most recently emailed first
         for c in waiting:
             if c.email in events.bounced:
                 c.status = "bounced"
                 c.save()
                 report.bounced += 1
         for sender, text in events.replies.items():
-            c = next((w for w in waiting if w.email == sender), None) or by_domain.get(
-                domains.base_domain(sender.rsplit("@", 1)[-1]))
+            same_domain = by_domain.get(domains.base_domain(sender.rsplit("@", 1)[-1]), [])
+            c = next((w for w in waiting if w.email == sender), None) or next(
+                (w for w in same_domain if w.status in ("sent", "followed_up")), None)
             if not c or c.status not in ("sent", "followed_up"):
                 continue
             opted = sender in events.opted_out

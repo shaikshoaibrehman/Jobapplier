@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 from pathlib import Path
 
 from peewee import (
@@ -18,6 +19,7 @@ from peewee import (
 )
 
 db = SqliteDatabase(None)
+log = logging.getLogger(__name__)
 
 
 def utcnow() -> dt.datetime:
@@ -161,7 +163,6 @@ class OutreachContact(Base):
 
 
 MODELS = [Job, ResumeVersion, Application, SearchRun, AtsCompany, Setting, OutreachDomain, OutreachContact]
-NEW_JOB_COLUMNS = {"role_key": CharField(null=True), "company_domain": CharField(null=True)}
 
 
 def init_db(path: Path) -> None:
@@ -181,14 +182,23 @@ def _add_missing_columns() -> set[str]:
     """Databases created by an older version lack newer columns; create_tables never alters existing tables."""
     from playhouse.migrate import SqliteMigrator, migrate
 
-    if "job" not in db.get_tables():
-        return set()
-    existing = {c.name for c in db.get_columns("job")}
-    missing = {name: field for name, field in NEW_JOB_COLUMNS.items() if name not in existing}
+    tables = set(db.get_tables())
     migrator = SqliteMigrator(db)
-    if missing:
-        migrate(*(migrator.add_column("job", name, field) for name, field in missing.items()))
-    return set(missing)
+    added: set[str] = set()
+    # Any column in a model but not in an existing table is added (nullable), so a database from any older
+    # version keeps working without manual steps.
+    for model in MODELS:
+        table = model._meta.table_name
+        if table not in tables:
+            continue
+        existing = {c.name for c in db.get_columns(table)}
+        missing = [f for f in model._meta.sorted_fields if f.column_name not in existing and f.name != "id"]
+        for f in missing:
+            migrate(migrator.add_column(table, f.column_name, f.__class__(null=True)))
+            log.info("Database upgraded: added %s.%s", table, f.column_name)
+            if table == "job":
+                added.add(f.column_name)
+    return added
 
 
 def get_setting(key: str, default: str = "") -> str:
