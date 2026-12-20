@@ -38,8 +38,25 @@ class ApplyResult:
 class BaseApplier:
     ats = "generic"
     open_buttons: list[str] = []
-    submit_buttons = ['button[type="submit"]', 'input[type="submit"]', 'button:has-text("Submit application")',
-                      'button:has-text("Submit Application")', 'button:has-text("Submit")', 'button:has-text("Apply")']
+    # Buttons whose text says "submit": only present on the last page of a multi-step form.
+    final_buttons = ['button:has-text("Submit application")', 'button:has-text("Submit Application")',
+                     'button:has-text("Submit")', 'input[type="submit"][value*="Submit" i]']
+    # Text-specific selectors first; generic type=submit last because "Continue" buttons are often type=submit too.
+    submit_buttons = [*final_buttons, 'button[type="submit"]', 'input[type="submit"]', 'button:has-text("Apply")']
+
+    async def _visible(self, page: Page, selectors: list[str], timeout: int = 500) -> bool:
+        for sel in selectors:
+            try:
+                if await page.locator(sel).first.is_visible(timeout=timeout):
+                    return True
+            except Exception:
+                continue
+        return False
+
+    async def _is_final_page(self, page: Page) -> bool:
+        if await self._visible(page, NEXT_BUTTONS):
+            return False
+        return await self._visible(page, [*self.final_buttons, 'button[type="submit"]', 'input[type="submit"]'])
 
     async def _click_first(self, page: Page, selectors: list[str], timeout: int = 1500) -> bool:
         for sel in selectors:
@@ -99,15 +116,7 @@ class BaseApplier:
             if report.missing:
                 return ApplyResult("failed", error="unanswered required fields: " + "; ".join(report.missing[:6]),
                                    screenshot=await self._shot(page, shot))
-            submit_visible = False
-            for sel in self.submit_buttons[:-1]:
-                try:
-                    if await page.locator(sel).first.is_visible(timeout=500):
-                        submit_visible = True
-                        break
-                except Exception:
-                    continue
-            if submit_visible:
+            if await self._is_final_page(page):
                 break
             if not await self._click_first(page, NEXT_BUTTONS, 800):
                 break
@@ -142,13 +151,13 @@ class GreenhouseApplier(BaseApplier):
 
 class LeverApplier(BaseApplier):
     ats = "lever"
-    submit_buttons = ["#btn-submit", 'button:has-text("Submit application")', *BaseApplier.submit_buttons]
+    final_buttons = ["#btn-submit", *BaseApplier.final_buttons]
+    submit_buttons = ["#btn-submit", *BaseApplier.submit_buttons]
 
 
 class AshbyApplier(BaseApplier):
     ats = "ashby"
     open_buttons = ['button:has-text("Apply for this Job")', 'a:has-text("Application")']
-    submit_buttons = ['button:has-text("Submit Application")', *BaseApplier.submit_buttons]
 
 
 class SmartRecruitersApplier(BaseApplier):
@@ -168,7 +177,10 @@ APPLIERS: dict[str, BaseApplier] = {
 
 async def apply_in_browser(ats: str, url: str, answerer: Answerer, resume: Path, *, dry_run: bool, headless: bool,
                            slow_mo: int, shot: Path) -> ApplyResult:
-    applier = APPLIERS[ats]
+    applier = APPLIERS.get(ats)
+    if applier is None:
+        return ApplyResult("failed", error=f"no browser applier for '{ats}' (supported: {', '.join(APPLIERS)}); "
+                                           f"remove it from apply.ats_enabled")
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=headless, slow_mo=slow_mo or None)
         try:

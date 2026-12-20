@@ -8,6 +8,10 @@ from src.models import JobListing
 from src.utils import from_iso, from_timestamp, html_to_text
 
 
+ARBEITNOW_PAGES = 3
+REMOTIVE_LIMIT = 50
+
+
 def _with_ats(listing: JobListing) -> JobListing:
     if ref := detect_ats(listing.apply_url or listing.url):
         listing.ats_type, listing.ats_token, listing.ats_job_id = ref
@@ -16,10 +20,13 @@ def _with_ats(listing: JobListing) -> JobListing:
 
 async def arbeitnow(client: httpx.AsyncClient, keywords: list[str], title_ok) -> list[JobListing]:
     out = []
-    for page in (1, 2, 3):
+    for page in range(1, ARBEITNOW_PAGES + 1):
         resp = await client.get("https://www.arbeitnow.com/api/job-board-api", params={"page": page})
         resp.raise_for_status()
-        for j in resp.json().get("data", []):
+        data = resp.json().get("data") or []
+        if not data:
+            break
+        for j in data:
             if not title_ok(j.get("title", "")):
                 continue
             desc = html_to_text(j.get("description"))
@@ -34,13 +41,15 @@ async def arbeitnow(client: httpx.AsyncClient, keywords: list[str], title_ok) ->
 
 
 async def remotive(client: httpx.AsyncClient, keywords: list[str], title_ok) -> list[JobListing]:
-    out = []
+    out, seen = [], set()
     for kw in keywords:
-        resp = await client.get("https://remotive.com/api/remote-jobs", params={"search": kw, "limit": 50})
+        resp = await client.get("https://remotive.com/api/remote-jobs", params={"search": kw, "limit": REMOTIVE_LIMIT})
         resp.raise_for_status()
         for j in resp.json().get("jobs", []):
-            if not title_ok(j.get("title", "")):
+            job_id = str(j.get("id") or "")
+            if not job_id or job_id in seen or not title_ok(j.get("title", "")):
                 continue
+            seen.add(job_id)
             out.append(_with_ats(JobListing(
                 source="remotive", external_id=str(j.get("id")), url=j.get("url", ""), title=j["title"],
                 company=j.get("company_name") or "Unknown",
@@ -53,9 +62,13 @@ async def remotive(client: httpx.AsyncClient, keywords: list[str], title_ok) -> 
 async def remoteok(client: httpx.AsyncClient, keywords: list[str], title_ok) -> list[JobListing]:
     resp = await client.get("https://remoteok.com/api")
     resp.raise_for_status()
+    data = resp.json()
+    if not isinstance(data, list):
+        raise ValueError(f"RemoteOK returned {type(data).__name__}, expected a list")
     out = []
-    for j in resp.json()[1:]:
-        title = j.get("position") or ""
+    # The first element is a legal notice, not a job; filtering on "position" handles it even if it's dropped.
+    for j in data:
+        title = (j.get("position") or "") if isinstance(j, dict) else ""
         if not title or not title_ok(title):
             continue
         out.append(_with_ats(JobListing(
