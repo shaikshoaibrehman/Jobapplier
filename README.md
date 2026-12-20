@@ -57,7 +57,7 @@ To keep it running on Windows, use Task Scheduler: action `C:\path\to\.venv\Scri
 
 ## Cold emails to HR (outreach)
 
-Runs next to search/apply, every 20 min:
+**Off by default.** Turn it on from Telegram with `/coldemail on`, and off with `/coldemail off`. When on, it runs next to search/apply every 20 min:
 
 1. Takes companies outside India whose jobs passed the filters.
 2. Finds each company's website. It uses the job site's company link, the company's own careers link, or email domains in the post. If those fail, it searches DuckDuckGo.

@@ -255,12 +255,12 @@ def test_default_resume_rebuilt_when_missing(memdb, prof, monkeypatch, tmp_path)
 
 
 # ---------- Telegram on/off switches ----------
-def test_switches_default_on_and_persist(memdb):
-    assert db.switch_on("coldemail") and db.switch_on("applyemail")
-    db.set_switch("coldemail", False)
-    assert not db.switch_on("coldemail") and db.switch_on("applyemail")
+def test_switch_defaults_and_persist(memdb):
+    assert not db.switch_on("coldemail") and db.switch_on("applyemail")  # cold emails off until turned on
     db.set_switch("coldemail", True)
     assert db.switch_on("coldemail")
+    db.set_switch("coldemail", False)
+    assert not db.switch_on("coldemail") and db.switch_on("applyemail")
 
 
 def test_coldemail_off_skips_outreach_cycle(memdb, prof):

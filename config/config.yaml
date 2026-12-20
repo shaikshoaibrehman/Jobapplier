@@ -118,6 +118,8 @@ llm:
 
 # Cold emails to HR/recruiting addresses that companies outside India publish on their own websites.
 outreach:
+  # Cold emails start OFF: send /coldemail on in Telegram to start (and /coldemail off to stop).
+  # enabled: false here removes the feature completely (Telegram can't turn it on then).
   enabled: true
   # Cold emails per day (separate from the application emails above). Both go from the same Gmail.
   max_per_day: 15
