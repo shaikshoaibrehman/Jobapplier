@@ -36,6 +36,8 @@ class OllamaClient:
 
     async def json(self, system: str, prompt: str, retries: int = 2) -> dict:
         last = None
+        # Retries are for malformed JSON only. Network/HTTP failures raise LLMError at once: when Ollama is down or
+        # busy, waiting 3x the timeout would stall the apply cycle; callers fall back to the base resume instead.
         for _ in range(retries + 1):
             content = await self._chat(system, prompt, as_json=True)
             try:

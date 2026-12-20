@@ -104,7 +104,6 @@ class SearchRun(Base):
     source = CharField()
     query = CharField(default="")
     found = IntegerField(default=0)
-    new = IntegerField(default=0)
     error = TextField(null=True)
     duration_secs = FloatField(default=0.0)
     ran_at = DateTimeField(default=utcnow, index=True)

@@ -62,22 +62,46 @@ class ResumeTailor:
             result.changes.append(f"LLM unavailable, base resume used: {exc}")
             return result
 
+        try:
+            return self._merge(result, data, reqs)
+        except Exception as exc:  # malformed LLM output must never cost the user a resume
+            log.warning("Unusable LLM output for %s @ %s, using base resume: %r", title, company, exc)
+            fallback = self.base(required_years)
+            fallback.changes.append(f"LLM output unusable, base resume used: {type(exc).__name__}")
+            return fallback
+
+    def _merge(self, result: TailoredResume, data: dict, reqs: dict) -> TailoredResume:
         result.used_llm, result.requirements = True, reqs
-        if summary := str(data.get("summary") or "").strip():
+        raw_summary = data.get("summary")
+        if isinstance(raw_summary, list):  # some models return the summary as a list of sentences
+            raw_summary = " ".join(s for s in raw_summary if isinstance(s, str))
+        if summary := (raw_summary.strip() if isinstance(raw_summary, str) else ""):
             result.summary = guardrails.fix_summary_years(summary, result.years_text)
             result.changes.append("summary rewritten")
-        skills, rejected = guardrails.sanitize_skills(data.get("skills"), self.prof, self.cfg.max_skills)
+        skills, rejected = guardrails.sanitize_skills(_as_list(data.get("skills")), self.prof, self.cfg.max_skills)
         result.skills = skills
         if rejected:
             result.changes.append(f"rejected invented skills: {', '.join(rejected[:10])}")
-        by_index = {int(e.get("index", -1)): e.get("bullets") for e in data.get("experience") or [] if isinstance(e, dict)}
+        by_index: dict[int, list] = {}
+        for entry in _as_list(data.get("experience")):
+            if not isinstance(entry, dict):
+                continue
+            try:
+                by_index[int(entry["index"])] = _as_list(entry.get("bullets"))
+            except (KeyError, TypeError, ValueError):
+                continue  # one malformed role entry; the others still apply
         for i, role in enumerate(result.roles):
-            if i in by_index:
+            if by_index.get(i):
                 bullets, dropped = guardrails.sanitize_bullets(by_index[i], self.prof.experience[i].bullets)
                 role.bullets = bullets
                 result.changes.append(f"role {i} bullets rewritten" + (f", {len(dropped)} dropped (new numbers)" if dropped else ""))
-        result.keywords_added = [str(k) for k in data.get("keywords_added") or []][:20]
+        result.keywords_added = [str(k) for k in _as_list(data.get("keywords_added"))][:20]
         return result
+
+
+def _as_list(value) -> list:
+    """LLMs sometimes return a string where a list was asked for; iterating it would yield characters."""
+    return value if isinstance(value, list) else []
 
 
 async def prepare_resume(job: db.Job, tailor: ResumeTailor, generate_pdf: bool) -> db.ResumeVersion:
