@@ -9,7 +9,7 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 
 from src import db
 from src.agent import Agent
-from src.telegram_bot.notifier import job_line, split_message
+from src.telegram_bot.notifier import job_line, local_time, split_message
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +81,7 @@ async def status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     busy = [n for n, lock in (("searching", agent.search_lock), ("applying", agent.apply_lock)) if lock.locked()]
     await _reply(update, (
         f"{state}{' (' + ', '.join(busy) + ')' if busy else ''}\n"
-        f"🕐 Last search (UTC): {db.get_setting('last_search_at', 'never')[:16]}\n"
+        f"🕐 Last search: {local_time(last) if (last := db.get_setting('last_search_at')) else 'never'}\n"
         f"⏳ Queued: {q('queued')}  |  📬 Manual pending: {q('manual_pending')}\n"
         f"✅ Applied today: {db.count_applications_since(db.day_start())}/{agent.cfg.apply.max_per_day}\n"
         f"🏢 ATS boards tracked: {db.AtsCompany.select().where(db.AtsCompany.active == True).count()}"  # noqa: E712
@@ -234,7 +234,18 @@ async def settings(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     ))
 
 
+async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Telegram polling hits brief network drops (ReadError); PTB retries on its own, so log one line, no traceback."""
+    from telegram.error import NetworkError, TimedOut
+
+    if isinstance(ctx.error, (NetworkError, TimedOut)):
+        log.warning("Telegram network hiccup (auto-retrying): %s", ctx.error)
+    else:
+        log.error("Telegram handler error", exc_info=ctx.error)
+
+
 def register(app: Application, chat_id: str) -> None:
+    app.add_error_handler(on_error)
     app.bot_data["chat_id"] = chat_id
     only_me = filters.Chat(chat_id=int(chat_id)) if chat_id else filters.ALL
     commands = {

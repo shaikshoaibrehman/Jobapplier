@@ -15,7 +15,7 @@ from src.filtering.sponsor_registers import SponsorIndex
 from src.filtering.visa import VisaDetector
 from src.llm.ollama_client import OllamaClient
 from src.sources.orchestrator import SearchOrchestrator, SearchReport, source_counts_since, sync_seed_companies
-from src.telegram_bot.notifier import Notifier, flag
+from src.telegram_bot.notifier import Notifier, flag, local_time
 from src.utils import USER_AGENT
 
 log = logging.getLogger(__name__)
@@ -44,7 +44,11 @@ class Agent:
                 await self.sponsors.refresh()
             report = await self.searcher.run(dry_run=dry_run)
             if not dry_run:
-                await self.notifier.new_jobs(report.queued)
+                await self.notifier.new_jobs(report.queued, report.duplicates)
+                for site in report.blocked:
+                    await self.alert_once(f"blocked:{site}", f"{site} is blocking this internet connection (rate limit "
+                                          f"/ captcha). Paused for {self.cfg.search.blocked_cooldown_minutes} min; other "
+                                          f"sources keep running.", 12)
                 await self._source_health(report)
             return report
 
@@ -141,7 +145,7 @@ class Agent:
         closed = db.Job.select().where(db.Job.closed_at.is_null(False)).count()
         avg = db.Job.select(fn.AVG(db.Job.relevance)).where(db.Job.status.in_(["applied", "email_sent"])).scalar() or 0
         return (
-            f"📊 <b>DAILY DIGEST — {dt.date.today():%d %b %Y}</b>\n"
+            f"📊 <b>DAILY DIGEST — {local_time(fmt='%d %b %Y')}</b>\n"
             f"🔍 Search calls: {runs.n or 0}  |  listings scanned: {runs.f or 0}\n"
             f"📥 New jobs: {sum(counts.values())}  (passed filters: {sum(counts.values()) - counts.get('filtered', 0)})\n"
             f"🛂 Visa explicitly mentioned: {visa_yes}\n"

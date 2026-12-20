@@ -4,6 +4,7 @@ import asyncio
 import datetime as dt
 import json
 import logging
+import random
 import time
 from dataclasses import dataclass, field
 
@@ -17,7 +18,7 @@ from src.filtering.evaluate import Evaluation, evaluate
 from src.filtering.relevance import title_score
 from src.filtering.visa import VisaDetector
 from src.models import JobListing
-from src.sources import ats_boards, boards, jobspy_source
+from src.sources import ats_boards, ats_discovery, boards, jobspy_source
 from src.utils import USER_AGENT
 
 log = logging.getLogger(__name__)
@@ -31,6 +32,9 @@ class SearchReport:
     evaluations: list[Evaluation] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)
     sources_ok: set[str] = field(default_factory=set)
+    blocked: set[str] = field(default_factory=set)
+    duplicates: int = 0
+    discovered: list[str] = field(default_factory=list)
 
 
 def sync_seed_companies(seed: dict[str, list[str]]) -> None:
@@ -89,12 +93,46 @@ class SearchOrchestrator:
                             duration_secs=round(time.monotonic() - start, 1))
         return listings
 
+    def sites_for(self, location: str) -> list[str]:
+        s = self.cfg.search
+        out = []
+        for site in s.jobspy_sites:
+            allowed = s.site_locations.get(site)
+            if allowed and location.lower() not in {a.lower() for a in allowed}:
+                continue
+            until = db.get_setting(f"cooldown:{site}")
+            if until and dt.datetime.fromisoformat(until) > db.utcnow():
+                continue
+            out.append(site)
+        return out
+
+    async def _jobspy_query(self, kw: str, loc: str, report: SearchReport):
+        s = self.cfg.search
+        sites = self.sites_for(loc)
+        if not sites:
+            return [], []
+        listings, errors, blocked = await asyncio.to_thread(
+            jobspy_source.fetch, sites, kw, loc, s.results_per_query, s.hours_old, s.linkedin_fetch_description)
+        for site in blocked:
+            until = db.utcnow() + dt.timedelta(minutes=s.blocked_cooldown_minutes)
+            db.set_setting(f"cooldown:{site}", until.isoformat())
+            report.blocked.add(site)
+            log.warning("%s is blocking/rate-limiting us; pausing it for %d min", site, s.blocked_cooldown_minutes)
+        return listings, errors
+
+    async def _jobspy_batch(self, report: SearchReport) -> list[JobListing]:
+        """Queries run one after another with a randomised pause: parallel bursts are what get IPs blocked."""
+        out: list[JobListing] = []
+        for i, (kw, loc) in enumerate(self._next_queries()):
+            if i:
+                delay = self.cfg.search.jobspy_delay_seconds
+                await asyncio.sleep(random.uniform(delay * 0.5, delay * 1.5))
+            out += await self._timed("jobspy", f"{kw} @ {loc}", self._jobspy_query(kw, loc, report), report)
+        return out
+
     async def collect(self, report: SearchReport) -> list[JobListing]:
         s = self.cfg.search
-        tasks = []
-        for kw, loc in self._next_queries():
-            coro = asyncio.to_thread(jobspy_source.fetch, s.jobspy_sites, kw, loc, s.results_per_query, s.hours_old)
-            tasks.append(self._timed("jobspy", f"{kw} @ {loc}", coro, report))
+        tasks = [self._jobspy_batch(report)]
 
         client = httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=45, follow_redirects=True)
         for name in s.boards:
@@ -129,7 +167,10 @@ class SearchOrchestrator:
         report = SearchReport()
         listings = await self.collect(report)
         report.found = len(listings)
+        # Auto-appliable (ATS) copies first, so when the same role is also on LinkedIn/Indeed the ATS one wins.
+        listings.sort(key=lambda listing: listing.ats_type not in AUTO_ATS)
         seen: set[str] = set()
+        seen_roles: set[str] = set()
         for listing in listings:
             if listing.ats_type in AUTO_ATS and listing.ats_token:
                 db.AtsCompany.insert(ats=listing.ats_type, token=listing.ats_token, origin="discovered").on_conflict_ignore().execute()
@@ -140,6 +181,15 @@ class SearchOrchestrator:
             exists = db.Job.select().where((db.Job.fingerprint == ev.fingerprint) | (db.Job.url == listing.url)).exists()
             if exists:
                 continue
+            if ev.status == "queued":
+                if ev.role_key in seen_roles:
+                    ev.status, ev.reason = "filtered", "duplicate: same role found on another site this cycle"
+                elif original := self._handled_role(ev.role_key):
+                    ev.status, ev.reason = "filtered", f"duplicate: same role already handled as #{original.id} ({original.status})"
+                if ev.status == "filtered":
+                    report.duplicates += 1
+                else:
+                    seen_roles.add(ev.role_key)
             report.new += 1
             report.evaluations.append(ev)
             if dry_run:
@@ -148,6 +198,8 @@ class SearchOrchestrator:
             if job.status == "queued":
                 report.queued.append(job)
         report.queued.sort(key=lambda j: -j.relevance)
+        if not dry_run and self.cfg.search.ats_discovery_per_cycle:
+            await self._discover(report)
         if not dry_run:
             db.set_setting("last_search_at", db.utcnow().isoformat())
             if report.new:
@@ -156,12 +208,35 @@ class SearchOrchestrator:
                  len(report.queued), len(report.errors))
         return report
 
+    async def _discover(self, report: SearchReport) -> None:
+        """Look for the own ATS board of companies whose jobs passed the visa filter on non-ATS sites."""
+        companies: dict[str, set[str]] = {}
+        for ev in report.evaluations:
+            passed_visa = ev.visa.status != "no" and ev.visa.confidence >= self.cfg.filters.visa_min_confidence
+            if ev.listing.ats_type not in AUTO_ATS and passed_visa and ev.listing.company != "Unknown":
+                companies.setdefault(ev.listing.company, set()).add(ev.listing.title)
+        if not companies:
+            return
+        async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20, follow_redirects=True) as client:
+            try:
+                added = await ats_discovery.discover(client, companies, self.cfg.search.ats_discovery_per_cycle)
+            except Exception as exc:
+                log.warning("ATS discovery failed: %s", exc)
+                return
+        report.discovered = [f"{company} ({ats})" for ats, _, company in added]
+
+    @staticmethod
+    def _handled_role(key: str) -> db.Job | None:
+        """A role you were already sent, applied to, or rejected in the last 90 days is never sent again."""
+        since = db.utcnow() - dt.timedelta(days=90)
+        return db.Job.get_or_none(db.Job.role_key == key, db.Job.status != "filtered", db.Job.found_at >= since)
+
     @staticmethod
     def _persist(ev: Evaluation) -> db.Job:
         L = ev.listing
         email = next(iter(L.emails), None)
         return db.Job.create(
-            source=L.source, external_id=L.external_id, fingerprint=ev.fingerprint, url=L.url, apply_url=L.apply_url,
+            source=L.source, external_id=L.external_id, fingerprint=ev.fingerprint, role_key=ev.role_key, url=L.url, apply_url=L.apply_url,
             ats_type=L.ats_type, ats_token=L.ats_token, ats_job_id=L.ats_job_id, apply_email=email,
             title=L.title[:250], company=L.company[:250], location_raw=L.location[:250], country_code=ev.country,
             remote=ev.remote, description=L.description, posted_at=L.posted_at, visa_status=ev.visa.status,

@@ -20,21 +20,14 @@ greenhouse:
   - monzo
   - n26
   - gocardless
-  - checkout
-  - babbel
-  - getyourguide
   - celonis
   - adyen
-  - grab
   - careem
   - canonical
   - hellofresh
-  - zalando
 lever:
   - palantir
   - spotify
-  - plaid
-  - wolt
   - binance
 ashby:
   - openai

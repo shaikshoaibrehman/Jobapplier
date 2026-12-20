@@ -1,0 +1,226 @@
+"""Fixes from the first live run: experience never understated, no repeated roles, blocked sites, ATS discovery."""
+import asyncio
+import datetime as dt
+import logging
+
+import httpx
+import pandas as pd
+
+from src import db
+from src.config import AppConfig, Profile, Role, visa_patterns
+from src.filtering.visa import VisaDetector
+from src.models import JobListing
+from src.sources import ats_discovery, jobspy_source
+from src.sources.orchestrator import SearchOrchestrator
+from src.tailoring import guardrails
+
+
+# ---------- experience ----------
+def test_experience_is_rounded_not_floored():
+    two_point_nine = Profile(name="x", email="e", experience=[Role(company="A", title="T", start="2024-02")])
+    assert 2.85 <= two_point_nine.years < 3
+    assert two_point_nine.whole_years == 3
+    assert guardrails.years_text(two_point_nine.years, None, 1)[0] == "3+ years"
+    assert guardrails.years_text(two_point_nine.years, 4, 1)[0] == "4 years"
+    assert guardrails.years_text(3, None, 0)[0] == "3+ years"
+
+
+def test_llm_cannot_write_a_lower_experience_figure():
+    out = guardrails.fix_summary_years(
+        "Engineer with 3+ years of experience; 2 years of professional experience in Python and 2 years of team "
+        "leadership.", "3+ years")
+    assert "2 years of professional experience" not in out and out.count("3+ years") == 2
+    assert "2 years of team leadership" in out  # a different, legitimate duration is left alone
+
+
+def test_form_answer_years_never_below_profile(prof, answers):
+    from src.applying.question_answerer import Answerer
+
+    assert Answerer(prof, answers, None, False, years_text="2+ years").years == "3"
+    assert Answerer(prof, answers, None, False, years_text="4 years").years == "4"
+
+
+# ---------- duplicates ----------
+def _searcher(prof, listings):
+    cfg = AppConfig.model_validate({"search": {"keywords": ["Backend Engineer"], "ats_polling": False, "boards": [],
+                                               "ats_discovery_per_cycle": 0}})
+    s = SearchOrchestrator(cfg, prof, VisaDetector(visa_patterns()))
+
+    async def collect(report):
+        return [listing.model_copy() for listing in listings]
+
+    s.collect = collect
+    return s
+
+
+def _job(**kw):
+    base = dict(source="linkedin", url="https://linkedin.com/jobs/1", title="Backend Engineer", company="Acme Ltd",
+                location="Berlin, Germany", description="Python Django AWS Docker. Visa sponsorship provided.")
+    return JobListing(**{**base, **kw})
+
+
+def test_same_role_on_two_sites_is_sent_once_and_ats_copy_wins(memdb, prof):
+    linkedin = _job(title="Backend Engineer (m/w/d)")  # different title text, same role
+    ats = _job(source="greenhouse", url="https://boards.greenhouse.io/acme/jobs/1", company="Acme",
+               location="Munich, Germany", ats_type="greenhouse", ats_token="acme", ats_job_id="1")
+    report = asyncio.run(_searcher(prof, [linkedin, ats]).run())
+    assert [j.source for j in report.queued] == ["greenhouse"] and report.duplicates == 1
+
+
+def test_role_already_handled_is_never_sent_again(memdb, prof):
+    asyncio.run(_searcher(prof, [_job()]).run())
+    db.Job.update(status="manual_pending").execute()
+    repost = _job(url="https://linkedin.com/jobs/2", title="Backend Engineer (m/f/d)", location="Hamburg, Germany")
+    report = asyncio.run(_searcher(prof, [repost]).run())
+    assert not report.queued and report.duplicates == 1
+    assert "already handled" in db.Job.get(db.Job.url == repost.url).status_reason
+
+
+def test_migration_adds_role_key_to_old_database(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    db.init_db(path)
+    db.Job.create(source="x", fingerprint="f", url="u", title="Backend Engineer", company="Acme")
+    db.db.close()
+    con = sqlite3.connect(path)
+    con.execute("DROP INDEX IF EXISTS job_role_key")
+    con.execute("ALTER TABLE job DROP COLUMN role_key")
+    con.commit()
+    con.close()
+    db.init_db(path)
+    assert db.Job.get().role_key
+    db.db.close()
+
+
+# ---------- blocked sites ----------
+def test_jobspy_429_is_detected_and_site_cooled_down(memdb, prof, monkeypatch):
+    def fake_scrape_jobs(**kwargs):
+        site = kwargs["site_name"][0]
+        if site == "linkedin":
+            logging.getLogger("jobspy.linkedin").error("response status code 429 (blocked: use a proxy)")
+            return pd.DataFrame()
+        return pd.DataFrame([{"id": "1", "job_url": "https://indeed.com/1", "title": "Backend Engineer",
+                              "company": "Acme", "location": "Berlin, Germany", "description": "x"}])
+
+    import jobspy
+    monkeypatch.setattr(jobspy, "scrape_jobs", fake_scrape_jobs)
+    listings, errors, blocked = jobspy_source.fetch(["linkedin", "indeed"], "Backend", "Germany", 5, 72)
+    assert len(listings) == 1 and blocked == {"linkedin"} and "429" in errors[0]
+
+    s = _searcher(prof, [])
+    s.cfg.search.jobspy_sites = ["linkedin", "indeed", "bayt"]
+    s.cfg.search.site_locations = {"bayt": ["United Arab Emirates"]}
+    assert s.sites_for("Germany") == ["linkedin", "indeed"]
+    assert s.sites_for("United Arab Emirates") == ["linkedin", "indeed", "bayt"]
+    db.set_setting("cooldown:linkedin", (db.utcnow() + dt.timedelta(hours=1)).isoformat())
+    assert s.sites_for("Germany") == ["indeed"]
+
+
+# ---------- ATS discovery ----------
+def test_discovery_accepts_only_boards_that_belong_to_the_company(memdb):
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "boards-api.greenhouse.io/v1/boards/acmerobotics/jobs" in url:
+            return httpx.Response(200, json={"jobs": [{"title": "Backend Engineer (Python)"}]})
+        if url.endswith("/v1/boards/acmerobotics"):
+            return httpx.Response(200, json={"name": "Something Else"})
+        if "api.lever.co/v0/postings/globex" in url:  # exists but is a different company
+            return httpx.Response(200, json=[{"text": "Sales Manager"}])
+        return httpx.Response(404)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await ats_discovery.discover(
+                client, {"Acme Robotics Ltd": {"Backend Engineer"}, "Globex": {"Backend Engineer"}}, 10)
+
+    added = asyncio.run(run())
+    assert added == [("greenhouse", "acmerobotics", "Acme Robotics Ltd")]  # matched on job title
+    assert db.AtsCompany.get(db.AtsCompany.token == "acmerobotics").origin == "discovered"
+    assert db.get_setting("probed:globex").endswith("|none")
+    assert asyncio.run(run()) == []  # not probed again
+
+
+def test_slug_candidates():
+    assert ats_discovery.slug_candidates("Acme Robotics Ltd") == ["acmerobotics", "acme-robotics", "acme"]
+    assert ats_discovery.slug_candidates("Monzo") == ["monzo"]
+
+
+# ---------- Lever form answers seen failing live (Palantir) ----------
+def test_language_grid_answers(prof, answers):
+    from src.applying.question_answerer import Answerer
+
+    prof.languages = ["English (Fluent)", "Hindi (Native)"]
+    a = Answerer(prof, answers, None, False)
+    levels = ["None", "Elementary", "Limited working", "Professional working", "Full professional", "Native or bilingual"]
+    run = lambda label: asyncio.run(a.answer(label, "single choice", levels, True))  # noqa: E731
+    assert run("English (ENG) ✱") == "Full professional"
+    assert run("Hindi (HIN)") == "Native or bilingual"
+    assert run("Spanish (SPA) ✱") == "None"
+    assert run("Japanese (JPN)") == "None"
+
+
+def test_lever_heavy_asterisk_label(prof, answers):
+    from src.applying.question_answerer import Answerer
+
+    assert Answerer(prof, answers, None, False).static("Current location ✱") == prof.location
+
+
+def test_local_time_is_ist():
+    from src.telegram_bot.notifier import local_time
+
+    assert local_time(dt.datetime(2026, 12, 20, 12, 0)) == "20 Dec 17:30 IST"
+
+
+LEVER_LIKE = """<html><body><form id="f">
+  <label for="nm">Full name ✱</label><input id="nm" name="name" required>
+  <label for="loc">Current location ✱</label>
+  <input id="loc" name="location" required autocomplete="off">
+  <input type="hidden" id="sel" name="selectedLocation">
+  <ul class="dropdown-results" id="dd" style="display:none"></ul>
+  <fieldset><legend>English (ENG) ✱</legend>
+    <label><input type="radio" name="en" value="0" required> None</label>
+    <label><input type="radio" name="en" value="4"> Full professional</label></fieldset>
+  <fieldset><legend>Spanish (SPA) ✱</legend>
+    <label><input type="radio" name="es" value="0" required> None</label>
+    <label><input type="radio" name="es" value="4"> Full professional</label></fieldset>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  const loc = document.getElementById('loc'), dd = document.getElementById('dd'), sel = document.getElementById('sel');
+  loc.addEventListener('input', () => {
+    dd.innerHTML = '<li>Bengaluru, Karnataka, India</li><li>Bengaluru Rural, India</li>'; dd.style.display = 'block';
+    dd.querySelectorAll('li').forEach(li => li.addEventListener('mousedown', () => {
+      loc.value = li.innerText; sel.value = li.innerText; dd.style.display = 'none'; }));
+  });
+  loc.addEventListener('blur', () => setTimeout(() => { if (!sel.value) loc.value = ''; }, 300));
+  document.getElementById('f').addEventListener('submit', e => {
+    e.preventDefault();
+    const en = document.querySelector('input[name=en]:checked'), es = document.querySelector('input[name=es]:checked');
+    if (sel.value && en && en.value === '4' && es && es.value === '0')
+      document.body.innerHTML = '<h1>Thank you for applying!</h1>';
+  });
+</script></body></html>"""
+
+
+def test_lever_like_location_autocomplete_and_language_grid(prof, answers, tmp_path):
+    import pytest
+    playwright = pytest.importorskip("playwright.async_api")
+    from src.applying.ats_appliers import LeverApplier
+    from src.applying.question_answerer import Answerer
+
+    prof.languages = ["English (Fluent)"]
+    page_file = tmp_path / "lever.html"
+    page_file.write_text(LEVER_LIKE, encoding="utf-8")
+
+    async def run():
+        async with playwright.async_playwright() as pw:
+            browser = await pw.chromium.launch()
+            page = await browser.new_page()
+            result = await LeverApplier().apply(page, page_file.as_uri(), Answerer(prof, answers, None, False),
+                                                tmp_path / "r.docx", False, tmp_path / "s.png")
+            await browser.close()
+            return result
+
+    result = asyncio.run(run())
+    assert result.status == "submitted", result.error

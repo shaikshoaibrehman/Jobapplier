@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from src.config import AppConfig, Profile
 from src.filtering.location import detect_country, is_remote
-from src.filtering.relevance import fingerprint, relevance, required_years
+from src.filtering.relevance import fingerprint, relevance, required_years, role_key
 from src.filtering.visa import VisaDetector, VisaResult
 from src.models import JobListing
 
@@ -13,6 +13,7 @@ from src.models import JobListing
 class Evaluation:
     listing: JobListing
     fingerprint: str
+    role_key: str
     country: str | None
     remote: bool
     visa: VisaResult
@@ -50,6 +51,7 @@ def evaluate(listing: JobListing, cfg: AppConfig, prof: Profile, visa: VisaDetec
     return Evaluation(
         listing=listing,
         fingerprint=fingerprint(listing.company, listing.title, country),
+        role_key=role_key(listing.company, listing.title),
         country=country,
         remote=remote,
         visa=visa_result,

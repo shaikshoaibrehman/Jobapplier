@@ -33,6 +33,7 @@ class Job(Base):
     source = CharField()
     external_id = CharField(null=True)
     fingerprint = CharField(unique=True)
+    role_key = CharField(null=True, index=True)
     url = TextField(index=True)
     apply_url = TextField(null=True)
     final_url = TextField(null=True)
@@ -133,7 +134,26 @@ def init_db(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     db.init(str(path), pragmas={"journal_mode": "wal", "foreign_keys": 1, "busy_timeout": 10000})
     db.connect(reuse_if_open=True)
+    added = _add_missing_columns()  # before create_tables, which would try to index the missing column
     db.create_tables(MODELS)
+    if "role_key" in added:
+        from src.filtering.relevance import role_key
+
+        for job in Job.select(Job.id, Job.company, Job.title):
+            Job.update(role_key=role_key(job.company, job.title)).where(Job.id == job.id).execute()
+
+
+def _add_missing_columns() -> set[str]:
+    """Databases created by an older version lack newer columns; create_tables never alters existing tables."""
+    from playhouse.migrate import SqliteMigrator, migrate
+
+    if "job" not in db.get_tables():
+        return set()
+    existing = {c.name for c in db.get_columns("job")}
+    if "role_key" in existing:
+        return set()
+    migrate(SqliteMigrator(db).add_column("job", "role_key", CharField(null=True)))
+    return {"role_key"}
 
 
 def get_setting(key: str, default: str = "") -> str:

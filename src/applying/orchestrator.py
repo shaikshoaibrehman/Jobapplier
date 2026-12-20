@@ -7,6 +7,7 @@ from pathlib import Path
 
 from src import db
 from src.applying import email_apply
+from src.ats import AUTO_ATS
 from src.applying.ats_appliers import ApplyResult, apply_in_browser
 from src.applying.question_answerer import Answerer
 from src.applying.resolver import Resolution, resolve
@@ -43,7 +44,9 @@ class ApplyOrchestrator:
         if job_ids:
             # Explicit retries may re-run failed/manual/filtered jobs, never ones already applied to.
             query = db.Job.select().where(db.Job.id.in_(job_ids), db.Job.status.not_in(TERMINAL_STATUSES))
-        jobs = list(query.order_by(db.Job.relevance.desc(), db.Job.found_at.desc()).limit(self.cfg.apply.batch_size))
+        auto_first = db.Job.ats_type.in_(sorted(AUTO_ATS)).desc()  # real auto-applies before manual handoffs
+        jobs = list(query.order_by(auto_first, db.Job.relevance.desc(), db.Job.found_at.desc())
+                    .limit(self.cfg.apply.batch_size))
         outcomes = []
         for job in jobs:
             if not dry_run and self._daily_cap_left() <= 0:
