@@ -41,7 +41,7 @@ async def _follow(client: httpx.AsyncClient, url: str):
     try:
         resp = await client.get(url)
     except httpx.HTTPError as exc:
-        log.debug("Follow failed for %s: %s", url, exc)
+        log.warning("Could not follow job link %s: %s", url, exc)
         return None, ""
     return str(resp.url), resp.text if "html" in resp.headers.get("content-type", "") else ""
 
@@ -72,10 +72,14 @@ async def resolve(job, client: httpx.AsyncClient | None = None) -> Resolution:
                 return _ats_resolution(ref.ats, ref.token, ref.job_id, final_url)
             if ref and ref.ats == "greenhouse" and ref.job_id and (board := _GH_BOARD.search(body)):
                 return _ats_resolution("greenhouse", board.group(1), ref.job_id)
-            for link in _EMBED.findall(body):
-                inner = detect_ats(link.replace("&amp;", "&"))
-                if inner and inner.ats in AUTO_ATS and inner.token and inner.job_id:
-                    return _ats_resolution(inner.ats, inner.token, inner.job_id)
+            embedded = {ref for link in _EMBED.findall(body)
+                        if (ref := detect_ats(link.replace("&amp;", "&")))
+                        and ref.ats in AUTO_ATS and ref.token and ref.job_id}
+            if len(embedded) == 1:
+                ref = embedded.pop()
+                return _ats_resolution(ref.ats, ref.token, ref.job_id)
+            if len(embedded) > 1:
+                log.info("Ambiguous: %d different ATS job links on %s, not guessing", len(embedded), final_url)
             if ref:
                 other_ats = other_ats or ref.ats
     finally:

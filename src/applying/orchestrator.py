@@ -17,6 +17,8 @@ from src.telegram_bot.notifier import Notifier
 
 log = logging.getLogger(__name__)
 
+TERMINAL_STATUSES = ["applied", "email_sent", "manual_done", "ignored"]
+
 
 class ApplyOrchestrator:
     def __init__(self, cfg: AppConfig, prof: Profile, answers: Answers, secrets: Secrets, llm: OllamaClient,
@@ -24,7 +26,6 @@ class ApplyOrchestrator:
         self.cfg, self.prof, self.answers, self.secrets = cfg, prof, answers, secrets
         self.llm, self.notifier = llm, notifier
         self.tailor = ResumeTailor(llm, prof, cfg.tailoring)
-        self._dry_run = False
 
     def _daily_cap_left(self) -> int:
         return self.cfg.apply.max_per_day - db.count_applications_since(db.day_start())
@@ -40,7 +41,8 @@ class ApplyOrchestrator:
             db.Job.status == "deferred", db.Job.updated_at < db.day_start()).execute()
         query = db.Job.select().where(db.Job.status == "queued")
         if job_ids:
-            query = db.Job.select().where(db.Job.id.in_(job_ids))
+            # Explicit retries may re-run failed/manual/filtered jobs, never ones already applied to.
+            query = db.Job.select().where(db.Job.id.in_(job_ids), db.Job.status.not_in(TERMINAL_STATUSES))
         jobs = list(query.order_by(db.Job.relevance.desc(), db.Job.found_at.desc()).limit(self.cfg.apply.batch_size))
         outcomes = []
         for job in jobs:
@@ -51,7 +53,6 @@ class ApplyOrchestrator:
         return outcomes
 
     async def process(self, job: db.Job, dry_run: bool = False) -> str:
-        self._dry_run = dry_run
         if self._company_capped(job.company) and not dry_run:
             job.set_status("ignored", f"company cap ({self.cfg.apply.max_per_company_30d} per 30 days) reached")
             return "skipped (company cap)"
@@ -62,17 +63,17 @@ class ApplyOrchestrator:
             job.save()
             resume = await prepare_resume(job, self.tailor, self.cfg.tailoring.generate_pdf)
             if job.relevance < self.cfg.apply.min_relevance_to_auto_apply:
-                return await self._manual(job, resume, f"match {job.relevance:.0%} below auto-apply threshold", resolution.url)
+                return await self._manual(job, resume, f"match {job.relevance:.0%} below auto-apply threshold", resolution.url, dry_run=dry_run)
             if resolution.method == "ats" and resolution.ats in self.cfg.apply.ats_enabled:
                 return await self._apply_ats(job, resume, resolution, dry_run)
             if resolution.method == "email" and self.cfg.apply.email_enabled:
                 return await self._apply_email(job, resume, resolution, dry_run)
             reason = resolution.reason or (f"{resolution.ats} disabled in config" if resolution.ats else "manual")
-            return await self._manual(job, resume, reason, resolution.url)
+            return await self._manual(job, resume, reason, resolution.url, dry_run=dry_run)
         except Exception as exc:
             log.exception("Processing job %s failed", job.id)
             if resume:
-                return await self._manual(job, resume, f"agent error: {type(exc).__name__}: {str(exc)[:150]}", job.url)
+                return await self._manual(job, resume, f"agent error: {type(exc).__name__}: {str(exc)[:150]}", job.url, dry_run=dry_run)
             job.set_status("failed", f"{type(exc).__name__}: {str(exc)[:300]}")
             await self.notifier.alert(f"Job #{job.id} ({job.title} @ {job.company}) failed before resume was ready: {exc}")
             return "failed"
@@ -97,7 +98,7 @@ class ApplyOrchestrator:
             return result.status
         db.Application.create(job=job, resume=resume, method="ats", status="failed", company=job.company,
                               error=result.error, screenshot_path=result.screenshot)
-        return await self._manual(job, resume, f"{res.ats} auto-apply failed: {result.error}", res.url, result.screenshot)
+        return await self._manual(job, resume, f"{res.ats} auto-apply failed: {result.error}", res.url, result.screenshot, dry_run=dry_run)
 
     async def _apply_email(self, job: db.Job, resume: db.ResumeVersion, res: Resolution, dry_run: bool) -> str:
         if not dry_run:
@@ -123,7 +124,7 @@ class ApplyOrchestrator:
         except Exception as exc:
             db.Application.create(job=job, resume=resume, method="email", status="failed", company=job.company,
                                   to_email=res.email, subject=subject, body=body, error=str(exc)[:500])
-            return await self._manual(job, resume, f"email send failed: {exc}", job.url)
+            return await self._manual(job, resume, f"email send failed: {exc}", job.url, dry_run=dry_run)
         db.Application.create(job=job, resume=resume, method="email", status="submitted", company=job.company,
                               to_email=res.email, subject=subject, body=body, confirmation=message_id)
         job.apply_email = res.email
@@ -132,8 +133,8 @@ class ApplyOrchestrator:
         return "email_sent"
 
     async def _manual(self, job: db.Job, resume: db.ResumeVersion | None, reason: str, url: str | None,
-                      screenshot: str | None = None) -> str:
-        if self._dry_run:
+                      screenshot: str | None = None, *, dry_run: bool) -> str:
+        if dry_run:
             job.set_status("queued", f"dry run: would hand off ({reason})")
             log.info("[dry-run] #%s would go to manual: %s | resume=%s", job.id, reason, resume and resume.best_path)
             return f"dry_run manual ({reason})"

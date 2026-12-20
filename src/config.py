@@ -44,6 +44,7 @@ class SearchCfg(BaseModel):
     boards: list[str] = ["arbeitnow", "remotive", "remoteok"]
     ats_polling: bool = True
     ats_companies_per_cycle: int = 40
+    title_min_score: float = 0.5
 
 
 class FilterCfg(BaseModel):

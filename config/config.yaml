@@ -38,6 +38,8 @@ search:
   boards: [arbeitnow, remotive, remoteok]
   ats_polling: true
   ats_companies_per_cycle: 40
+  # Title pre-filter for boards/ATS APIs (0-1). Lower = wider net, more jobs to evaluate.
+  title_min_score: 0.5
 
 filters:
   require_visa: true

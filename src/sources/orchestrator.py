@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
 import logging
 import time
@@ -33,9 +34,19 @@ class SearchReport:
 
 
 def sync_seed_companies(seed: dict[str, list[str]]) -> None:
+    if unknown := sorted(set(seed) - AUTO_ATS):
+        log.warning("companies.yaml: %s not supported for polling (supported: %s)", unknown, sorted(AUTO_ATS))
     rows = [{"ats": ats, "token": t, "origin": "seed"} for ats, tokens in seed.items() if ats in AUTO_ATS for t in tokens]
     if rows:
         db.AtsCompany.insert_many(rows).on_conflict_ignore().execute()
+
+
+def reactivate_companies(days: int = 7) -> int:
+    """Give boards disabled after repeated failures another chance (outages end, slugs get fixed)."""
+    cutoff = db.utcnow() - dt.timedelta(days=days)
+    return db.AtsCompany.update(active=True, failures=0).where(
+        db.AtsCompany.active == False, db.AtsCompany.last_polled < cutoff  # noqa: E712
+    ).execute()
 
 
 class SearchOrchestrator:
@@ -44,7 +55,7 @@ class SearchOrchestrator:
         self.targets = (prof.target_titles or []) + cfg.search.keywords
 
     def title_ok(self, title: str) -> bool:
-        return title_score(title, self.targets) >= 0.5
+        return title_score(title, self.targets) >= self.cfg.search.title_min_score
 
     def _next_queries(self) -> list[tuple[str, str]]:
         s = self.cfg.search
@@ -92,6 +103,9 @@ class SearchOrchestrator:
 
         companies: list[db.AtsCompany] = []
         if s.ats_polling:
+            reactivated = reactivate_companies()
+            if reactivated:
+                log.info("Re-enabled %d ATS boards disabled for 7+ days", reactivated)
             sem = asyncio.Semaphore(8)
             companies = list(db.AtsCompany.select().where(db.AtsCompany.active == True)  # noqa: E712
                              .order_by(db.AtsCompany.last_polled.asc()).limit(s.ats_companies_per_cycle))
