@@ -9,7 +9,7 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 
 from src import db
 from src.agent import Agent
-from src.telegram_bot.notifier import job_line
+from src.telegram_bot.notifier import job_line, split_message
 
 log = logging.getLogger(__name__)
 
@@ -41,10 +41,13 @@ def _arg_int(ctx: ContextTypes.DEFAULT_TYPE, default: int | None = None) -> int 
         return default
 
 
+def _count(ctx: ContextTypes.DEFAULT_TYPE, default: int, high: int) -> int:
+    return max(1, min(_arg_int(ctx, default) or default, high))
+
+
 async def _reply(update: Update, text: str) -> None:
-    for start in range(0, len(text), 4000):
-        await update.effective_message.reply_text(text[start:start + 4000], parse_mode=ParseMode.HTML,
-                                                  disable_web_page_preview=True)
+    for chunk in split_message(text):
+        await update.effective_message.reply_text(chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
 
 def _job_rows(jobs, extra=lambda j: "") -> str:
@@ -86,19 +89,19 @@ async def status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def jobs(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    n = min(_arg_int(ctx, 10), 30)
+    n = _count(ctx, 10, 30)
     rows = db.Job.select().where(db.Job.status != "filtered").order_by(db.Job.found_at.desc()).limit(n)
     await _reply(update, _job_rows(rows))
 
 
 async def applied(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    n = min(_arg_int(ctx, 10), 30)
+    n = _count(ctx, 10, 30)
     rows = db.Job.select().where(db.Job.status == "applied").order_by(db.Job.updated_at.desc()).limit(n)
     await _reply(update, _job_rows(rows, lambda j: f"via {escape(j.ats_type or '')}"))
 
 
 async def emails(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    n = min(_arg_int(ctx, 10), 30)
+    n = _count(ctx, 10, 30)
     rows = db.Job.select().where(db.Job.status == "email_sent").order_by(db.Job.updated_at.desc()).limit(n)
     await _reply(update, _job_rows(rows, lambda j: f"→ {escape(j.apply_email or '')}"))
 
@@ -164,6 +167,15 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             log.debug("Could not edit message: %s", exc)
 
 
+async def _guarded(agent: Agent, name: str, coro) -> None:
+    """Background tasks started from commands must report failures instead of dying silently."""
+    try:
+        await coro
+    except Exception as exc:
+        log.exception("%s command failed", name)
+        await agent.notifier.alert(f"{name} command failed: {type(exc).__name__}: {exc}")
+
+
 async def search_now(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     agent = _agent(ctx)
 
@@ -174,7 +186,7 @@ async def search_now(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         elif not report.queued:
             await agent.notifier.text(f"🔍 Search done: {report.found} scanned, {report.new} new, none passed filters.")
 
-    ctx.application.create_task(run())
+    ctx.application.create_task(_guarded(agent, "Search", run()))
     await _reply(update, "🔍 Search started…")
 
 
@@ -185,7 +197,7 @@ async def apply_now(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         outcomes = await agent.apply_cycle(force=True)
         await agent.notifier.text("🧾 Apply cycle: " + (escape("\n".join(outcomes)) if outcomes else "nothing to do"))
 
-    ctx.application.create_task(run())
+    ctx.application.create_task(_guarded(agent, "Apply", run()))
     await _reply(update, "🚀 Apply cycle started…")
 
 
@@ -204,7 +216,7 @@ async def digest(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    await _reply(update, _agent(ctx).stats_text(max(1, min(_arg_int(ctx, 7), 365))))
+    await _reply(update, _agent(ctx).stats_text(_count(ctx, 7, 365)))
 
 
 async def settings(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:

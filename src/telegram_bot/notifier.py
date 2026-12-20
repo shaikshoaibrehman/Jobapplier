@@ -14,6 +14,30 @@ from src import db
 log = logging.getLogger(__name__)
 
 
+def split_message(text: str, limit: int = 3800) -> list[str]:
+    """Split on blank lines (then single newlines) so HTML tags, which never span lines here, stay intact."""
+    chunks: list[str] = []
+    current = ""
+    for block in text.split("\n\n"):
+        while len(block) > limit:
+            cut = block.rfind("\n", 0, limit)
+            cut = cut if cut > 0 else limit
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.append(block[:cut])
+            block = block[cut:].lstrip("\n")
+        candidate = f"{current}\n\n{block}" if current else block
+        if len(candidate) > limit:
+            chunks.append(current)
+            current = block
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+    return chunks or [""]
+
+
 def flag(code: str | None) -> str:
     if not code or len(code) != 2 or not code.isalpha():
         return "🌍"
@@ -52,10 +76,11 @@ class Notifier:
             log.info("[telegram disabled] %s", message)
             return
         try:
-            for start in range(0, len(message), 4000):
-                await self.bot.send_message(self.chat_id, message[start:start + 4000], parse_mode=ParseMode.HTML,
+            chunks = split_message(message)
+            for i, chunk in enumerate(chunks):
+                await self.bot.send_message(self.chat_id, chunk, parse_mode=ParseMode.HTML,
                                             disable_web_page_preview=True,
-                                            reply_markup=keyboard if start + 4000 >= len(message) else None)
+                                            reply_markup=keyboard if i == len(chunks) - 1 else None)
         except TelegramError as exc:
             log.warning("Telegram send failed: %s", exc)
 

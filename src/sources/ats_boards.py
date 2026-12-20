@@ -6,11 +6,15 @@ import logging
 
 import httpx
 
+from src import db
 from src.ats import application_url
 from src.models import JobListing
 from src.utils import from_iso, from_timestamp, html_to_text
 
 log = logging.getLogger(__name__)
+
+
+SR_MAX_PAGES = 5  # 500 postings per company per cycle; large employers have thousands
 
 
 class NotFound(Exception):
@@ -110,12 +114,28 @@ async def _ashby_board_page(client: httpx.AsyncClient, token: str, title_ok) -> 
 
 async def smartrecruiters(client: httpx.AsyncClient, token: str, title_ok) -> list[JobListing]:
     base = f"https://api.smartrecruiters.com/v1/companies/{token}/postings"
-    data = await _get_json(client, base, params={"limit": 100})
+    postings: list[dict] = []
+    for page in range(SR_MAX_PAGES):
+        data = await _get_json(client, base, params={"limit": 100, "offset": page * 100})
+        content = data.get("content") or []
+        postings += content
+        if not content or len(postings) >= int(data.get("totalFound") or 0):
+            break
+    known = {r.ats_job_id for r in db.Job.select(db.Job.ats_job_id).where(
+        db.Job.ats_type == "smartrecruiters", db.Job.ats_token == token)}
+    matched = [j for j in postings if title_ok(j.get("name", "")) and str(j["id"]) not in known]
+    sem = asyncio.Semaphore(5)
+
+    async def detail_of(job_id):
+        async with sem:
+            return await _get_json(client, f"{base}/{job_id}")
+
+    details = await asyncio.gather(*(detail_of(j["id"]) for j in matched), return_exceptions=True)
     out = []
-    for j in data.get("content", []):
-        if not title_ok(j.get("name", "")):
+    for j, detail in zip(matched, details):
+        if isinstance(detail, Exception):
+            log.warning("SmartRecruiters detail failed for %s/%s: %s", token, j["id"], detail)
             continue
-        detail = await _get_json(client, f"{base}/{j['id']}")
         sections = ((detail.get("jobAd") or {}).get("sections")) or {}
         desc = "\n\n".join(html_to_text((sections.get(k) or {}).get("text"))
                            for k in ("companyDescription", "jobDescription", "qualifications", "additionalInformation"))

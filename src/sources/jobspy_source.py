@@ -60,6 +60,14 @@ def to_listing(row: dict, site: str) -> JobListing | None:
     )
 
 
+def google_time_phrase(hours_old: int) -> str:
+    if hours_old <= 24:
+        return "since yesterday"
+    if hours_old <= 72:
+        return "in the last 3 days"
+    return "in the last week" if hours_old <= 168 else "in the last month"
+
+
 def fetch(sites: list[str], keyword: str, location: str, results: int, hours_old: int) -> tuple[list[JobListing], list[str]]:
     """Blocking; call via asyncio.to_thread. Each site is isolated so one failure doesn't stop the others."""
     from jobspy import scrape_jobs
@@ -74,7 +82,9 @@ def fetch(sites: list[str], keyword: str, location: str, results: int, hours_old
         if site in ("indeed", "glassdoor"):
             kwargs["country_indeed"] = location.lower()
         if site == "google":
-            kwargs["google_search_term"] = f"{keyword} jobs in {location} visa sponsorship since 3 days"
+            # jobspy replaces its own query (incl. the hours_old time filter) with google_search_term,
+            # so the time phrase must be part of it, worded the way jobspy itself does.
+            kwargs["google_search_term"] = f"{keyword} jobs near {location} visa sponsorship {google_time_phrase(hours_old)}"
         try:
             df = scrape_jobs(**kwargs)
         except Exception as exc:

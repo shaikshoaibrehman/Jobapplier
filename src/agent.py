@@ -75,27 +75,33 @@ class Agent:
             key = f"fail:{name}"
             if name in report.sources_ok or not failed:
                 db.set_setting(key, 0)
+                db.set_setting(f"alert:src:{name}", "")  # next outage alerts immediately
                 continue
             count = int(db.get_setting(key, "0")) + 1
             db.set_setting(key, count)
-            if count == 3:
+            if count >= 3:  # first alert at 3 failures, then a reminder every 6h while still broken
                 sample = next(v for k, v in report.errors.items() if k.startswith(f"{name}:"))
-                await self.notifier.alert(f"Source '{name}' failed 3 cycles in a row: {sample}")
+                await self.alert_once(f"src:{name}", f"Source '{name}' has failed {count} cycles in a row: {sample}", 6)
         last_new = db.get_setting("last_new_job_at")
         hours = self.cfg.scheduler.health_no_jobs_hours
         if last_new and db.utcnow() - dt.datetime.fromisoformat(last_new) > dt.timedelta(hours=hours):
             await self.alert_once("no_jobs", f"No new jobs found in the last {hours}h. Check sources / keywords.", hours)
 
-    async def track_outcomes(self) -> int:
-        """Mark applied jobs whose posting disappeared (often means the role was filled)."""
+    async def track_outcomes(self, limit: int = 30) -> int:
+        """Mark applied jobs whose posting disappeared (often means the role was filled). At most once per 20h."""
+        last = db.get_setting("outcomes_checked_at")
+        if last and db.utcnow() - dt.datetime.fromisoformat(last) < dt.timedelta(hours=20):
+            return 0
+        db.set_setting("outcomes_checked_at", db.utcnow().isoformat())
         since = db.utcnow() - dt.timedelta(days=45)
-        jobs = list(db.Job.select().where(db.Job.status.in_(["applied", "email_sent", "manual_done"]),
-                                          db.Job.closed_at.is_null(), db.Job.updated_at >= since).limit(100))
+        jobs = list(db.Job.select().where(
+            db.Job.status.in_(["applied", "email_sent", "manual_done"]), db.Job.closed_at.is_null(),
+            db.Job.updated_at >= since, db.Job.source.not_in(["linkedin", "indeed", "glassdoor", "google"]),
+        ).order_by(db.Job.updated_at.asc()).limit(limit))
         closed = 0
         async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20, follow_redirects=True) as client:
             for job in jobs:
-                if job.source in ("linkedin", "indeed", "glassdoor", "google"):
-                    continue
+                await asyncio.sleep(0.5)
                 try:
                     resp = await client.get(job.url)
                 except httpx.HTTPError:
@@ -131,7 +137,8 @@ class Agent:
         countries = sorted(source_counts_since(since).items(), key=lambda kv: -kv[1])[:10]
         pending = db.Job.select().where(db.Job.status == "manual_pending").count()
         total_apps = db.Application.select().where(db.Application.status == "submitted").count()
-        closed = await self.track_outcomes()
+        await self.track_outcomes()
+        closed = db.Job.select().where(db.Job.closed_at.is_null(False)).count()
         avg = db.Job.select(fn.AVG(db.Job.relevance)).where(db.Job.status.in_(["applied", "email_sent"])).scalar() or 0
         return (
             f"📊 <b>DAILY DIGEST — {dt.date.today():%d %b %Y}</b>\n"
@@ -142,7 +149,7 @@ class Agent:
             f"📧 Emailed: {db.count_applications_since(since, method='email')}\n"
             f"📬 Manual pending (all time): {pending}  |  ⏳ queued: {counts.get('queued', 0)}\n"
             f"🌍 Countries: {' '.join(f'{flag(c)}{n}' for c, n in countries) or '-'}\n"
-            f"🗂 Postings closed since applying: {closed}\n"
+            f"🗂 Applied-to postings since closed (likely filled): {closed}\n"
             f"📈 All-time applications: {total_apps}  |  avg match {avg:.0%}\n"
             f"/pending to see jobs waiting for you"
         )
