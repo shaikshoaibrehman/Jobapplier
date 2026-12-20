@@ -55,6 +55,14 @@ def relevance(title: str, description: str, targets: list[str], skills: list[str
     return round(score, 3)
 
 
+def role_key(company: str, title: str) -> str:
+    """Same company + same title = same role, whatever site or city it was posted on."""
+    from src.filtering.sponsor_registers import normalize_company
+
+    norm_title = " ".join(re.sub(r"[^a-z0-9]+", " ", re.sub(r"\(.*?\)", " ", (title or "").lower())).split())
+    return hashlib.sha1(f"{normalize_company(company or '')}|{norm_title}".encode()).hexdigest()
+
+
 def fingerprint(company: str, title: str, country: str | None) -> str:
     from src.filtering.sponsor_registers import normalize_company
 

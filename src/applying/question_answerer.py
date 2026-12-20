@@ -15,8 +15,27 @@ _WORK_AUTH = re.compile(r"sponsor|visa|work (authori[sz]ation|permit)|right to w
                         r"eligib\w* to work|immigration", re.I)
 
 
+_LANGUAGES = ("english", "spanish", "french", "german", "japanese", "mandarin", "chinese", "cantonese", "arabic",
+              "hindi", "portuguese", "italian", "dutch", "korean", "russian", "polish", "swedish", "danish",
+              "norwegian", "finnish", "turkish", "tamil", "telugu", "kannada", "malayalam", "marathi", "bengali",
+              "urdu", "gujarati", "punjabi", "malay", "indonesian", "thai", "vietnamese", "hebrew", "greek")
+_LEVEL_FLUENT = ("full professional", "fluent", "professional working", "professional", "advanced", "proficient",
+                 "c2", "c1", "native", "bilingual", "yes")
+_LEVEL_NONE = ("none", "no proficiency", "not applicable", "n/a", "elementary", "beginner", "basic", "a1", "no")
+
+
+def _language_question(label: str) -> str | None:
+    text = _clean_label(label).lower()
+    for language in _LANGUAGES:
+        if text.startswith(language) and len(text) <= 40:
+            return language  # e.g. "English (ENG)" in a language grid
+        if language in text and re.search(r"proficien|fluen|level|speak|written|spoken", text):
+            return language
+    return None
+
+
 def _clean_label(label: str) -> str:
-    return re.sub(r"\s+", " ", label.replace("*", "")).strip()
+    return re.sub(r"\s+", " ", re.sub(r"[*✱]", "", label)).strip()
 
 
 def best_option(answer: str, options: list[str]) -> str | None:
@@ -47,7 +66,8 @@ class Answerer:
         self.job_title, self.company = job_title, company
         role = prof.current_role
         country = prof.location.split(",")[-1].strip() if prof.location else ""
-        self.years = str(int(prof.years)) if not years_text else re.sub(r"\D.*", "", years_text) or str(int(prof.years))
+        stated = re.sub(r"\D.*", "", years_text) if years_text else ""
+        self.years = str(max(int(stated or 0), prof.whole_years))
         website = prof.website or prof.github or prof.linkedin
         self.profile_map: list[tuple[re.Pattern, str]] = [
             (re.compile(p, re.I), v) for p, v in [
@@ -87,6 +107,8 @@ class Answerer:
         options = options or []
         if not options and kind in ("text", "long text") and self.prof.visa_note and _WORK_AUTH.search(label):
             return self.prof.visa_note
+        if language := _language_question(label):
+            return self.language_answer(language, options)
         static = self.static(label)
         if static:
             chosen = best_option(static, options)
@@ -95,6 +117,24 @@ class Answerer:
         if not required or not self.use_llm or not self.llm:
             return None
         return await self._llm_answer(label, kind, options)
+
+    def language_answer(self, language: str, options: list[str]) -> str | None:
+        """Proficiency questions ("English (ENG)", "Spanish proficiency"): use profile.languages, e.g.
+        ["English (Fluent)", "Hindi (Native)"]; languages not listed are answered with the lowest level."""
+        entry = next((e for e in self.prof.languages if language in e.lower()), None)
+        if entry is None:
+            prefs = _LEVEL_NONE
+        elif "native" in entry.lower() or "bilingual" in entry.lower():
+            prefs = ("native", "bilingual", *_LEVEL_FLUENT)
+        else:
+            prefs = _LEVEL_FLUENT
+        if not options:
+            return "None" if entry is None else ("Native" if prefs[0] == "native" else "Fluent")
+        for pref in prefs:
+            for option in options:
+                if re.search(rf"\b{re.escape(pref)}\b", option.lower()):
+                    return option
+        return None
 
     async def _llm_answer(self, label: str, kind: str, options: list[str]) -> str | None:
         options_block = f"OPTIONS: {json.dumps(options)}" if options else ""

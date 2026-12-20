@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
+from zoneinfo import ZoneInfo
 from html import escape
 from pathlib import Path
 
@@ -10,6 +12,7 @@ from telegram.constants import ParseMode
 from telegram.error import TelegramError
 
 from src import db
+from src.ats import AUTO_ATS
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +39,18 @@ def split_message(text: str, limit: int = 3800) -> list[str]:
     if current:
         chunks.append(current)
     return chunks or [""]
+
+
+def local_time(value: dt.datetime | str | None = None, fmt: str = "%d %b %H:%M") -> str:
+    """Show times in the user's timezone (config scheduler.timezone, default IST); the DB stores UTC."""
+    from src.config import config
+
+    tz = ZoneInfo(config().scheduler.timezone)
+    if isinstance(value, str):
+        value = dt.datetime.fromisoformat(value) if value else None
+    when = (value or db.utcnow()).replace(tzinfo=dt.timezone.utc).astimezone(tz)
+    label = "IST" if config().scheduler.timezone == "Asia/Kolkata" else when.tzname()
+    return f"{when.strftime(fmt)} {label}"
 
 
 def flag(code: str | None) -> str:
@@ -105,34 +120,40 @@ class Notifier:
         except (TelegramError, OSError) as exc:
             log.warning("Telegram screenshot send failed: %s", exc)
 
-    async def new_jobs(self, jobs: list[db.Job], limit: int = 10) -> None:
+    async def new_jobs(self, jobs: list[db.Job], duplicates: int = 0) -> None:
+        """One short summary per search. Each job gets exactly one detailed message later (applied/emailed/manual)."""
         if not jobs:
             return
-        lines = [f"🆕 <b>{len(jobs)} new matching job(s)</b> (queued for auto-apply)\n"]
-        for job in jobs[:limit]:
-            lines.append(f"#{job.id} {job_line(job)}\n{visa_line(job)}\n🎯 Match {job.relevance:.0%}  |  "
-                         f"<a href=\"{escape(job.url)}\">open</a>\n")
-        if len(jobs) > limit:
-            lines.append(f"…and {len(jobs) - limit} more. /jobs to list.")
-        await self.text("\n".join(lines))
+        auto = sum(1 for j in jobs if j.ats_type in AUTO_ATS)
+        by_source: dict[str, int] = {}
+        for j in jobs:
+            by_source[j.source] = by_source.get(j.source, 0) + 1
+        sources = ", ".join(f"{escape(s)} {n}" for s, n in sorted(by_source.items(), key=lambda kv: -kv[1]))
+        await self.text(
+            f"🔍 <b>{len(jobs)} new matching job(s)</b> queued\n"
+            f"🤖 Auto-apply possible (company ATS): {auto}\n"
+            f"📬 Will need you (LinkedIn/Indeed/etc.): {len(jobs) - auto}\n"
+            f"🗂 Sources: {sources}"
+            + (f"\n♻️ Skipped {duplicates} duplicate(s) of roles you already got" if duplicates else "")
+        )
 
     async def applied(self, job: db.Job, resume: db.ResumeVersion, confirmation: str, dry_run: bool = False) -> None:
         keywords = json.loads(resume.keywords_added or "[]")
         adj = json.loads(resume.experience_adjustment or "{}")
         head = "🧪 DRY RUN (form filled, not submitted)" if dry_run else f"✅ AUTO-APPLIED ({escape(job.ats_type or 'web form')})"
-        caption = (f"{head}\n{job_line(job)}\n{visa_line(job)}\n📄 Resume tailored: +{len(keywords)} keywords"
+        caption = (f"{head}  ⏰ {local_time()}\n{job_line(job)}\n{visa_line(job)}\n📄 Resume tailored: +{len(keywords)} keywords"
                    f"{', experience stated as ' + escape(str(adj.get('stated'))) if adj.get('rule') == 'round_up' else ''}\n"
                    f"🔖 {escape(confirmation or '')}\n🔗 {escape(job.url)}")
         await self.document(resume.best_path, caption)
 
     async def email_sent(self, job: db.Job, resume: db.ResumeVersion, to: str, subject: str) -> None:
-        caption = (f"📧 EMAIL APPLICATION SENT\n{job_line(job)}\n📨 To: {escape(to)}\n✉️ {escape(subject)}\n"
+        caption = (f"📧 EMAIL APPLICATION SENT  ⏰ {local_time()}\n{job_line(job)}\n📨 To: {escape(to)}\n✉️ {escape(subject)}\n"
                    f"📄 Tailored resume attached\n🔗 {escape(job.url)}")
         await self.document(resume.best_path, caption)
 
     async def manual(self, job: db.Job, resume: db.ResumeVersion | None, reason: str, url: str | None,
                      screenshot: str | None = None) -> None:
-        caption = (f"📬 MANUAL APPLY NEEDED  #{job.id}\n{job_line(job)}\n{visa_line(job)}\n🎯 Match {job.relevance:.0%}\n"
+        caption = (f"📬 MANUAL APPLY NEEDED  #{job.id}  ⏰ {local_time()}\n{job_line(job)}\n{visa_line(job)}\n🎯 Match {job.relevance:.0%}\n"
                    f"❓ Reason: {escape(reason)}\n🔗 {escape(url or job.url)}\n"
                    f"Tailored resume attached. Tap a button (or /approve {job.id}) once done.")
         if resume:

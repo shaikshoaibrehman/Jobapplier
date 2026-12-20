@@ -54,7 +54,7 @@ SCAN_JS = r"""
       const fs = el.closest('fieldset, [role="radiogroup"], [role="group"]');
       if (fs) { const lg = fs.querySelector('legend, [class*="label"], [class*="question"]'); group = lg ? textOf(lg) : ''; }
     }
-    const required = el.required || el.getAttribute('aria-required') === 'true' || /\*\s*$/.test(label) || /\*\s*$/.test(group);
+    const required = el.required || el.getAttribute('aria-required') === 'true' || /[*✱]\s*$/.test(label) || /[*✱]\s*$/.test(group);
     out.push({
       idx: i, tag: el.tagName.toLowerCase(), type, name: el.name || '', id: el.id || '',
       label: label.slice(0, 300), group: group.slice(0, 300), required, visible,
@@ -133,6 +133,29 @@ async def _fill_combobox(page: Page, loc, answer: str) -> bool:
     return True
 
 
+_LOCATION = re.compile(r"location|city|where .* (based|located)", re.I)
+# Suggestion lists of location autocompletes (Lever, Google Places, jQuery UI, generic ARIA listboxes).
+_SUGGESTIONS = '[role="option"], .dropdown-location, .dropdown-results li, .pac-item, .ui-menu-item, .autocomplete-suggestion'
+
+
+async def _type_and_pick_suggestion(page: Page, loc, answer: str) -> None:
+    """Location fields are often autocompletes that only accept a value picked from their list (Lever clears
+    free text on blur, leaving the required hidden field empty). Type like a person, then pick a suggestion."""
+    await loc.click()
+    await loc.fill("")
+    city = answer.split(",")[0].strip()
+    await loc.type(city, delay=60)
+    await page.wait_for_timeout(1500)
+    options = page.locator(_SUGGESTIONS)
+    visible = [options.nth(i) for i in range(min(await options.count(), 15)) if await options.nth(i).is_visible()]
+    if not visible:
+        await loc.fill(answer)  # plain text field
+        return
+    texts = [((await o.inner_text()) or "").strip() for o in visible]
+    chosen = best_option(answer, texts) or best_option(city, texts) or texts[0]
+    await visible[texts.index(chosen)].click()
+
+
 async def fill_form(page: Page, answerer: Answerer, resume: Path) -> FillReport:
     filled: list[str] = []
     fields = await scan(page)
@@ -200,7 +223,10 @@ async def fill_form(page: Page, answerer: Answerer, resume: Path) -> FillReport:
                 kind = "long text" if f["tag"] == "textarea" else f["type"]
                 answer = await answerer.answer(question, kind, [], f["required"])
                 if answer:
-                    await loc.fill(answer)
+                    if _LOCATION.search(question):
+                        await _type_and_pick_suggestion(page, loc, answer)
+                    else:
+                        await loc.fill(answer)
                     filled.append(question)
             await human_pause(0.2, 0.8)
         except Exception as exc:

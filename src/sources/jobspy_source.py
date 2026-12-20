@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import math
+import re
 
 from src.ats import detect_ats
 from src.models import JobListing
@@ -68,29 +69,57 @@ def google_time_phrase(hours_old: int) -> str:
     return "in the last week" if hours_old <= 168 else "in the last month"
 
 
-def fetch(sites: list[str], keyword: str, location: str, results: int, hours_old: int) -> tuple[list[JobListing], list[str]]:
-    """Blocking; call via asyncio.to_thread. Each site is isolated so one failure doesn't stop the others."""
+_BLOCKED = re.compile(r"\b429\b|blocked|too many requests|captcha|rate.?limit", re.I)
+
+
+class _Capture(logging.Handler):
+    """jobspy logs site errors instead of raising; collect them so failures are visible to health checks."""
+
+    def __init__(self):
+        super().__init__(logging.ERROR)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+
+def fetch(sites: list[str], keyword: str, location: str, results: int, hours_old: int,
+          linkedin_descriptions: bool = True) -> tuple[list[JobListing], list[str], set[str]]:
+    """Blocking; call via asyncio.to_thread, one call at a time (the log capture is not thread-safe).
+    Returns (listings, errors, sites that blocked us)."""
     from jobspy import scrape_jobs
 
     listings: list[JobListing] = []
     errors: list[str] = []
+    blocked: set[str] = set()
+    jobspy_logger = logging.getLogger("jobspy")
     for site in sites:
         kwargs = dict(site_name=[site], search_term=keyword, location=location, results_wanted=results,
                       hours_old=hours_old, description_format="markdown", verbose=0)
         if site == "linkedin":
-            kwargs["linkedin_fetch_description"] = True
-        if site in ("indeed", "glassdoor"):
+            kwargs["linkedin_fetch_description"] = linkedin_descriptions
+        if site in ("indeed", "glassdoor", "seek"):
             kwargs["country_indeed"] = location.lower()
         if site == "google":
-            # jobspy replaces its own query (incl. the hours_old time filter) with google_search_term,
-            # so the time phrase must be part of it, worded the way jobspy itself does.
-            kwargs["google_search_term"] = f"{keyword} jobs near {location} visa sponsorship {google_time_phrase(hours_old)}"
+            # jobspy replaces its own query (incl. the hours_old time filter) with google_search_term, so the time
+            # phrase must be in it. Extra words (e.g. "visa sponsorship") stop Google showing its jobs panel.
+            kwargs["google_search_term"] = f"{keyword} jobs near {location} {google_time_phrase(hours_old)}"
+        capture = _Capture()
+        jobspy_logger.addHandler(capture)
         try:
             df = scrape_jobs(**kwargs)
         except Exception as exc:
-            errors.append(f"{site}: {str(exc)[:200]}")
+            capture.messages.append(str(exc))
+            df = None
+        finally:
+            jobspy_logger.removeHandler(capture)
+        if capture.messages:
+            errors.append(f"{site}: {capture.messages[0][:200]}")
+            if any(_BLOCKED.search(m) for m in capture.messages):
+                blocked.add(site)
+        if df is None:
             continue
         for row in df.to_dict("records"):
             if listing := to_listing(row, site):
                 listings.append(listing)
-    return listings, errors
+    return listings, errors, blocked

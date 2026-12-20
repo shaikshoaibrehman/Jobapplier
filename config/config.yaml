@@ -24,7 +24,21 @@ search:
     - "Switzerland"
     - "Luxembourg"
     - "France"
-  jobspy_sites: [linkedin, indeed, glassdoor, google]
+  # "google" is supported but returned "no job data" for every query in live runs; add it back to try again.
+  jobspy_sites: [linkedin, indeed, glassdoor, bayt, seek, hellowork, zip_recruiter]
+  # Regional sites only run for the locations they cover (sites not listed run for every location).
+  site_locations:
+    bayt: ["United Arab Emirates", "Saudi Arabia", "Qatar", "Kuwait", "Oman", "Bahrain"]
+    seek: ["Australia", "New Zealand"]
+    hellowork: ["France"]
+    zip_recruiter: ["United States", "Canada"]
+  # Pause between queries (randomised +/-50%). Bursts of parallel requests are what get LinkedIn to block (429).
+  jobspy_delay_seconds: 20
+  # When a site blocks us (429 / captcha) it is skipped for this long, then retried.
+  blocked_cooldown_minutes: 180
+  # Fetching LinkedIn descriptions costs 1 extra request per job (the main 429 trigger) but is needed for
+  # visa-keyword detection. Set false if LinkedIn keeps blocking; sponsor registers still apply.
+  linkedin_fetch_description: true
   results_per_query: 25
   hours_old: 72
   queries_per_cycle: 6
@@ -40,6 +54,9 @@ search:
   ats_companies_per_cycle: 40
   # Title pre-filter for boards/ATS APIs (0-1). Lower = wider net, more jobs to evaluate.
   title_min_score: 0.5
+  # Each cycle, look up the own Greenhouse/Lever/Ashby board of up to N companies seen on LinkedIn/Indeed/etc.
+  # Found boards are polled from then on, and their jobs can be auto-applied. 0 = off.
+  ats_discovery_per_cycle: 15
 
 filters:
   require_visa: true
@@ -56,7 +73,9 @@ apply:
   max_per_company_30d: 2
   email_max_per_day: 20
   email_max_per_domain_per_day: 3
-  batch_size: 5
+  # Jobs processed per apply cycle. Each needs ~1-4 min of local LLM time (resume tailoring), so the LLM, not
+  # this number, limits throughput to roughly 15-30 jobs/hour on a 16 GB laptop.
+  batch_size: 10
   headless: true
   slow_mo_ms: 0
   llm_free_text_answers: true
@@ -70,7 +89,7 @@ tailoring:
 
 scheduler:
   search_interval_minutes: 60
-  apply_interval_minutes: 30
+  apply_interval_minutes: 20
   digest_time: "08:00"
   timezone: "Asia/Kolkata"
   health_no_jobs_hours: 6

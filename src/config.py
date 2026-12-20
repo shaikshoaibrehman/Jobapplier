@@ -35,6 +35,10 @@ class SearchCfg(BaseModel):
     keywords: list[str] = []
     locations: list[str] = []
     jobspy_sites: list[str] = ["linkedin", "indeed", "glassdoor", "google"]
+    site_locations: dict[str, list[str]] = {}
+    jobspy_delay_seconds: float = 20
+    blocked_cooldown_minutes: int = 180
+    linkedin_fetch_description: bool = True
     results_per_query: int = 25
     hours_old: int = 72
     queries_per_cycle: int = 6
@@ -45,6 +49,7 @@ class SearchCfg(BaseModel):
     ats_polling: bool = True
     ats_companies_per_cycle: int = 40
     title_min_score: float = 0.5
+    ats_discovery_per_cycle: int = 15
 
 
 class FilterCfg(BaseModel):
@@ -159,6 +164,11 @@ class Profile(BaseModel):
     @property
     def current_role(self) -> Role | None:
         return self.experience[0] if self.experience else None
+
+    @property
+    def whole_years(self) -> int:
+        """Years as stated on the resume: rounded to nearest (2.9 -> 3), never cut down."""
+        return int(self.years + 0.5)
 
     @property
     def years(self) -> float:

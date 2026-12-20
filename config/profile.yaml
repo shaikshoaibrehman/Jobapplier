@@ -10,7 +10,8 @@ website: ""
 headline: "Software Engineer"
 summary: >
   Software engineer with experience building backend services and data pipelines in Python and SQL.
-# Leave empty to compute from the earliest experience start date.
+# SET THIS to your real total experience (e.g. 3). If empty it is computed from the earliest start date and
+# rounded to the nearest year (2.9 -> 3). The resume never states less than this number.
 total_experience_years:
 # Reused verbatim in free-text work-authorisation form fields and in application email footers.
 visa_note: "I am an Indian national and will require visa sponsorship to work in this country."
@@ -52,4 +53,5 @@ projects: []
 #    description: "One line about what it does and impact."
 #    tech: [Python, FastAPI]
 
-languages: ["English"]
+# Used for language-proficiency questions on forms. Add a level in brackets; unlisted languages are answered "None".
+languages: ["English (Fluent)", "Hindi (Native)"]
