@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+from pathlib import Path
+
+from src import db
+from src.applying import email_apply
+from src.applying.ats_appliers import ApplyResult, apply_in_browser
+from src.applying.question_answerer import Answerer
+from src.applying.resolver import Resolution, resolve
+from src.config import SCREENSHOT_DIR, AppConfig, Answers, Profile, Secrets
+from src.llm.ollama_client import OllamaClient
+from src.tailoring.tailor import ResumeTailor, prepare_resume
+from src.telegram_bot.notifier import Notifier
+
+log = logging.getLogger(__name__)
+
+
+class ApplyOrchestrator:
+    def __init__(self, cfg: AppConfig, prof: Profile, answers: Answers, secrets: Secrets, llm: OllamaClient,
+                 notifier: Notifier):
+        self.cfg, self.prof, self.answers, self.secrets = cfg, prof, answers, secrets
+        self.llm, self.notifier = llm, notifier
+        self.tailor = ResumeTailor(llm, prof, cfg.tailoring)
+        self._dry_run = False
+
+    def _daily_cap_left(self) -> int:
+        return self.cfg.apply.max_per_day - db.count_applications_since(db.day_start())
+
+    def _company_capped(self, company: str) -> bool:
+        since = db.utcnow() - dt.timedelta(days=30)
+        return db.count_applications_since(since, company=company) >= self.cfg.apply.max_per_company_30d
+
+    async def run_cycle(self, dry_run: bool = False, job_ids: list[int] | None = None) -> list[str]:
+        if not self.cfg.apply.enabled and not job_ids:
+            return []
+        db.Job.update(status="queued", updated_at=db.utcnow()).where(
+            db.Job.status == "deferred", db.Job.updated_at < db.day_start()).execute()
+        query = db.Job.select().where(db.Job.status == "queued")
+        if job_ids:
+            query = db.Job.select().where(db.Job.id.in_(job_ids))
+        jobs = list(query.order_by(db.Job.relevance.desc(), db.Job.found_at.desc()).limit(self.cfg.apply.batch_size))
+        outcomes = []
+        for job in jobs:
+            if not dry_run and self._daily_cap_left() <= 0:
+                log.info("Daily application cap reached (%d)", self.cfg.apply.max_per_day)
+                break
+            outcomes.append(f"#{job.id} {job.company}: {await self.process(job, dry_run)}")
+        return outcomes
+
+    async def process(self, job: db.Job, dry_run: bool = False) -> str:
+        self._dry_run = dry_run
+        if self._company_capped(job.company) and not dry_run:
+            job.set_status("ignored", f"company cap ({self.cfg.apply.max_per_company_30d} per 30 days) reached")
+            return "skipped (company cap)"
+        job.set_status("applying")
+        resume = None
+        try:
+            resolution = await resolve(job)
+            job.save()
+            resume = await prepare_resume(job, self.tailor, self.cfg.tailoring.generate_pdf)
+            if job.relevance < self.cfg.apply.min_relevance_to_auto_apply:
+                return await self._manual(job, resume, f"match {job.relevance:.0%} below auto-apply threshold", resolution.url)
+            if resolution.method == "ats" and resolution.ats in self.cfg.apply.ats_enabled:
+                return await self._apply_ats(job, resume, resolution, dry_run)
+            if resolution.method == "email" and self.cfg.apply.email_enabled:
+                return await self._apply_email(job, resume, resolution, dry_run)
+            reason = resolution.reason or (f"{resolution.ats} disabled in config" if resolution.ats else "manual")
+            return await self._manual(job, resume, reason, resolution.url)
+        except Exception as exc:
+            log.exception("Processing job %s failed", job.id)
+            if resume:
+                return await self._manual(job, resume, f"agent error: {type(exc).__name__}: {str(exc)[:150]}", job.url)
+            job.set_status("failed", f"{type(exc).__name__}: {str(exc)[:300]}")
+            await self.notifier.alert(f"Job #{job.id} ({job.title} @ {job.company}) failed before resume was ready: {exc}")
+            return "failed"
+
+    def _answerer(self, job: db.Job, resume: db.ResumeVersion) -> Answerer:
+        adj = json.loads(resume.experience_adjustment or "{}")
+        return Answerer(self.prof, self.answers, self.llm, self.cfg.apply.llm_free_text_answers, job.title,
+                        job.company, str(adj.get("stated") or ""))
+
+    async def _apply_ats(self, job: db.Job, resume: db.ResumeVersion, res: Resolution, dry_run: bool) -> str:
+        shot = SCREENSHOT_DIR / f"{job.id}_{res.ats}_{db.utcnow():%Y%m%d%H%M%S}.png"
+        shot.parent.mkdir(parents=True, exist_ok=True)
+        result: ApplyResult = await apply_in_browser(
+            res.ats, res.url, self._answerer(job, resume), Path(resume.best_path), dry_run=dry_run,
+            headless=self.cfg.apply.headless, slow_mo=self.cfg.apply.slow_mo_ms, shot=shot,
+        )
+        if result.status in ("submitted", "dry_run"):
+            db.Application.create(job=job, resume=resume, method="ats", status=result.status, company=job.company,
+                                  confirmation=result.confirmation, screenshot_path=result.screenshot)
+            job.set_status("queued" if dry_run else "applied", result.confirmation)
+            await self.notifier.applied(job, resume, result.confirmation or "", dry_run=dry_run)
+            return result.status
+        db.Application.create(job=job, resume=resume, method="ats", status="failed", company=job.company,
+                              error=result.error, screenshot_path=result.screenshot)
+        return await self._manual(job, resume, f"{res.ats} auto-apply failed: {result.error}", res.url, result.screenshot)
+
+    async def _apply_email(self, job: db.Job, resume: db.ResumeVersion, res: Resolution, dry_run: bool) -> str:
+        if not dry_run:
+            if db.count_applications_since(db.day_start(), method="email") >= self.cfg.apply.email_max_per_day:
+                job.set_status("deferred", "email daily cap reached, retry tomorrow")
+                return "deferred (email cap)"
+            domain = email_apply.email_domain(res.email)
+            sent_to_domain = db.Application.select().where(
+                db.Application.method == "email", db.Application.status == "submitted",
+                db.Application.created_at >= db.day_start(), db.Application.to_email.endswith(f"@{domain}")).count()
+            if sent_to_domain >= self.cfg.apply.email_max_per_domain_per_day:
+                job.set_status("deferred", f"already emailed @{domain} {sent_to_domain}x today, retry tomorrow")
+                return f"deferred (domain cap @{domain})"
+        adj = json.loads(resume.experience_adjustment or "{}")
+        subject, body = await email_apply.compose(self.llm, self.prof, job, str(adj.get("stated") or ""),
+                                                  email_apply.keywords_of(resume))
+        if dry_run:
+            log.info("[dry-run] Would email %s\nSubject: %s\n\n%s", res.email, subject, body)
+            job.set_status("queued", "dry run")
+            return f"dry_run (email to {res.email})"
+        try:
+            message_id = await email_apply.send(self.secrets, res.email, subject, body, Path(resume.best_path))
+        except Exception as exc:
+            db.Application.create(job=job, resume=resume, method="email", status="failed", company=job.company,
+                                  to_email=res.email, subject=subject, body=body, error=str(exc)[:500])
+            return await self._manual(job, resume, f"email send failed: {exc}", job.url)
+        db.Application.create(job=job, resume=resume, method="email", status="submitted", company=job.company,
+                              to_email=res.email, subject=subject, body=body, confirmation=message_id)
+        job.apply_email = res.email
+        job.set_status("email_sent", f"emailed {res.email}")
+        await self.notifier.email_sent(job, resume, res.email, subject)
+        return "email_sent"
+
+    async def _manual(self, job: db.Job, resume: db.ResumeVersion | None, reason: str, url: str | None,
+                      screenshot: str | None = None) -> str:
+        if self._dry_run:
+            job.set_status("queued", f"dry run: would hand off ({reason})")
+            log.info("[dry-run] #%s would go to manual: %s | resume=%s", job.id, reason, resume and resume.best_path)
+            return f"dry_run manual ({reason})"
+        db.Application.create(job=job, resume=resume, method="manual", status="manual_pending", company=job.company,
+                              error=reason, screenshot_path=screenshot)
+        job.set_status("manual_pending", reason)
+        await self.notifier.manual(job, resume, reason, url, screenshot)
+        return f"manual ({reason})"

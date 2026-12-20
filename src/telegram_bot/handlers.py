@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import logging
+from html import escape
+
+from telegram import Update
+from telegram.constants import ParseMode
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, filters
+
+from src import db
+from src.agent import Agent
+from src.telegram_bot.notifier import job_line
+
+log = logging.getLogger(__name__)
+
+HELP = """<b>Job Applier Agent</b>
+/status – agent health, queue
+/jobs [n] – recent matching jobs
+/applied [n] – auto-applied (web forms)
+/emails [n] – email applications
+/pending – jobs waiting for your manual apply
+/approve &lt;id&gt; – mark a manual job as applied
+/reject &lt;id&gt; – ignore a job
+/cv &lt;id&gt; – resend the tailored resume for a job
+/search – run a search now
+/apply – run an apply cycle now
+/pause, /resume – stop / restart the scheduler
+/digest – daily summary now
+/stats [days] – funnel stats
+/settings – current config summary"""
+
+
+def _agent(ctx: ContextTypes.DEFAULT_TYPE) -> Agent:
+    return ctx.application.bot_data["agent"]
+
+
+def _arg_int(ctx: ContextTypes.DEFAULT_TYPE, default: int | None = None) -> int | None:
+    try:
+        return int(ctx.args[0])
+    except (IndexError, ValueError, TypeError):
+        return default
+
+
+async def _reply(update: Update, text: str) -> None:
+    for start in range(0, len(text), 4000):
+        await update.effective_message.reply_text(text[start:start + 4000], parse_mode=ParseMode.HTML,
+                                                  disable_web_page_preview=True)
+
+
+def _job_rows(jobs, extra=lambda j: "") -> str:
+    return "\n\n".join(f"#{j.id} {job_line(j)}\n🎯 {j.relevance:.0%} | {escape(j.status)} {extra(j)}\n"
+                       f"<a href=\"{escape(j.url)}\">open</a>" for j in jobs) or "Nothing yet."
+
+
+async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    agent = _agent(ctx)
+    s = agent.secrets
+    ok_llm, llm_msg = await agent.llm.health()
+    checks = [
+        ("Telegram", bool(s.telegram_bot_token and s.telegram_chat_id), ""),
+        ("Gmail", bool(s.gmail_address and s.gmail_app_password), "set GMAIL_ADDRESS / GMAIL_APP_PASSWORD"),
+        ("Profile", agent.prof.name != "Your Full Name", "fill config/profile.yaml"),
+        ("Ollama", ok_llm, llm_msg),
+        ("Keywords", bool(agent.cfg.search.keywords), "set search.keywords in config.yaml"),
+    ]
+    lines = [f"{'✅' if ok else '❌'} {name}{'' if ok else ' – ' + escape(hint)}" for name, ok, hint in checks]
+    await _reply(update, "👋 <b>Job Applier Agent</b>\n" + "\n".join(lines) + "\n\n" + HELP)
+
+
+async def help_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _reply(update, HELP)
+
+
+async def status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    agent = _agent(ctx)
+    q = lambda st: db.Job.select().where(db.Job.status == st).count()  # noqa: E731
+    state = "⏸ Paused" if db.is_paused() else "✅ Agent running"
+    busy = [n for n, lock in (("searching", agent.search_lock), ("applying", agent.apply_lock)) if lock.locked()]
+    await _reply(update, (
+        f"{state}{' (' + ', '.join(busy) + ')' if busy else ''}\n"
+        f"🕐 Last search (UTC): {db.get_setting('last_search_at', 'never')[:16]}\n"
+        f"⏳ Queued: {q('queued')}  |  📬 Manual pending: {q('manual_pending')}\n"
+        f"✅ Applied today: {db.count_applications_since(db.day_start())}/{agent.cfg.apply.max_per_day}\n"
+        f"🏢 ATS boards tracked: {db.AtsCompany.select().where(db.AtsCompany.active == True).count()}"  # noqa: E712
+    ))
+
+
+async def jobs(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    n = min(_arg_int(ctx, 10), 30)
+    rows = db.Job.select().where(db.Job.status != "filtered").order_by(db.Job.found_at.desc()).limit(n)
+    await _reply(update, _job_rows(rows))
+
+
+async def applied(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    n = min(_arg_int(ctx, 10), 30)
+    rows = db.Job.select().where(db.Job.status == "applied").order_by(db.Job.updated_at.desc()).limit(n)
+    await _reply(update, _job_rows(rows, lambda j: f"via {escape(j.ats_type or '')}"))
+
+
+async def emails(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    n = min(_arg_int(ctx, 10), 30)
+    rows = db.Job.select().where(db.Job.status == "email_sent").order_by(db.Job.updated_at.desc()).limit(n)
+    await _reply(update, _job_rows(rows, lambda j: f"→ {escape(j.apply_email or '')}"))
+
+
+async def pending(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    rows = db.Job.select().where(db.Job.status == "manual_pending").order_by(db.Job.relevance.desc()).limit(30)
+    await _reply(update, "📬 <b>Waiting for you</b>\n\n" + _job_rows(
+        rows, lambda j: f"\n❓ {escape((j.status_reason or '')[:120])}\n/approve {j.id}  /reject {j.id}  /cv {j.id}"))
+
+
+def _mark(job_id: int, status: str) -> db.Job | None:
+    job = db.Job.get_or_none(db.Job.id == job_id)
+    if not job:
+        return None
+    job.set_status(status, "confirmed by user" if status == "manual_done" else "rejected by user")
+    if status == "manual_done":
+        db.Application.update(status="manual_done").where(
+            db.Application.job == job, db.Application.status == "manual_pending").execute()
+    return job
+
+
+async def approve(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    job_id = _arg_int(ctx)
+    job = _mark(job_id, "manual_done") if job_id else None
+    await _reply(update, f"✅ Marked #{job_id} as applied." if job else "Usage: /approve &lt;id&gt;")
+
+
+async def reject(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    job_id = _arg_int(ctx)
+    job = _mark(job_id, "ignored") if job_id else None
+    await _reply(update, f"❌ Ignored #{job_id}." if job else "Usage: /reject &lt;id&gt;")
+
+
+async def cv(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    job_id = _arg_int(ctx)
+    resume = (db.ResumeVersion.select().where(db.ResumeVersion.job == job_id)
+              .order_by(db.ResumeVersion.created_at.desc()).first()) if job_id else None
+    if not resume:
+        await _reply(update, "No tailored resume for that job yet. Usage: /cv &lt;id&gt;")
+        return
+    job = resume.job
+    await _agent(ctx).notifier.document(resume.best_path, f"📄 Resume for #{job.id}\n{job_line(job)}\n🔗 {escape(job.url)}")
+
+
+async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    allowed = ctx.application.bot_data.get("chat_id")
+    if allowed and str(update.effective_chat.id) != str(allowed):
+        return
+    await query.answer()
+    action, _, raw_id = (query.data or "").partition(":")
+    if not raw_id.isdigit():
+        return
+    job = _mark(int(raw_id), "manual_done" if action == "applied" else "ignored")
+    if job:
+        note = "\n\n✅ Marked as applied" if action == "applied" else "\n\n❌ Marked not interested"
+        try:
+            if query.message.caption is not None:
+                await query.edit_message_caption((query.message.caption_html or "") + note, parse_mode=ParseMode.HTML)
+            else:
+                await query.edit_message_text((query.message.text_html or "") + note, parse_mode=ParseMode.HTML)
+        except Exception as exc:
+            log.debug("Could not edit message: %s", exc)
+
+
+async def search_now(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    agent = _agent(ctx)
+
+    async def run():
+        report = await agent.search_cycle(force=True)
+        if report is None:
+            await agent.notifier.text("A search is already running.")
+        elif not report.queued:
+            await agent.notifier.text(f"🔍 Search done: {report.found} scanned, {report.new} new, none passed filters.")
+
+    ctx.application.create_task(run())
+    await _reply(update, "🔍 Search started…")
+
+
+async def apply_now(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    agent = _agent(ctx)
+
+    async def run():
+        outcomes = await agent.apply_cycle(force=True)
+        await agent.notifier.text("🧾 Apply cycle: " + (escape("\n".join(outcomes)) if outcomes else "nothing to do"))
+
+    ctx.application.create_task(run())
+    await _reply(update, "🚀 Apply cycle started…")
+
+
+async def pause(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    db.set_setting("paused", 1)
+    await _reply(update, "⏸ Paused. /resume to continue.")
+
+
+async def resume(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    db.set_setting("paused", 0)
+    await _reply(update, "▶️ Resumed.")
+
+
+async def digest(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _reply(update, await _agent(ctx).digest_text())
+
+
+async def stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _reply(update, _agent(ctx).stats_text(max(1, min(_arg_int(ctx, 7), 365))))
+
+
+async def settings(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    c = _agent(ctx).cfg
+    await _reply(update, (
+        f"⚙️ <b>Settings</b>\nKeywords: {escape(', '.join(c.search.keywords))}\n"
+        f"Locations: {escape(', '.join(c.search.locations))}\n"
+        f"Sites: {escape(', '.join(c.search.jobspy_sites))} + boards {escape(', '.join(c.search.boards))} + ATS APIs\n"
+        f"Visa required: {c.filters.require_visa} (min conf {c.filters.visa_min_confidence})\n"
+        f"Min match: {c.filters.min_relevance} | auto-apply ≥ {c.apply.min_relevance_to_auto_apply}\n"
+        f"Caps: {c.apply.max_per_day}/day, {c.apply.email_max_per_day} emails/day, "
+        f"{c.apply.max_per_company_30d}/company/30d\n"
+        f"Experience round-up: {c.tailoring.experience_round_up} year(s)\n"
+        f"Intervals: search {c.scheduler.search_interval_minutes}m, apply {c.scheduler.apply_interval_minutes}m"
+    ))
+
+
+def register(app: Application, chat_id: str) -> None:
+    app.bot_data["chat_id"] = chat_id
+    only_me = filters.Chat(chat_id=int(chat_id)) if chat_id else filters.ALL
+    commands = {
+        "start": start, "help": help_cmd, "status": status, "jobs": jobs, "applied": applied, "emails": emails,
+        "pending": pending, "approve": approve, "reject": reject, "cv": cv, "search": search_now, "apply": apply_now,
+        "pause": pause, "resume": resume, "digest": digest, "stats": stats, "settings": settings,
+    }
+    for name, handler in commands.items():
+        app.add_handler(CommandHandler(name, handler, filters=only_me))
+    app.add_handler(CallbackQueryHandler(on_button))

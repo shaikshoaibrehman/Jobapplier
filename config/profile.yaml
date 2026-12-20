@@ -1,0 +1,55 @@
+# YOUR master resume as structured data. This is the single source of truth:
+# tailoring only rewords/reorders this content, it never adds employers, titles, dates or degrees.
+name: "Your Full Name"
+email: "yourname.jobs@gmail.com"
+phone: "+91 90000 00000"
+location: "Bengaluru, India"
+linkedin: "https://www.linkedin.com/in/your-handle"
+github: ""
+website: ""
+headline: "Software Engineer"
+summary: >
+  Software engineer with experience building backend services and data pipelines in Python and SQL.
+# Leave empty to compute from the earliest experience start date.
+total_experience_years:
+# Reused verbatim in free-text work-authorisation form fields and in application email footers.
+visa_note: "I am an Indian national and will require visa sponsorship to work in this country."
+notice_period: "30 days"
+expected_salary: "Negotiable"
+
+# Job titles you are targeting (used for relevance scoring together with search keywords).
+target_titles:
+  - "Software Engineer"
+  - "Python Developer"
+  - "Backend Engineer"
+
+skills:
+  - Python
+  - SQL
+  - REST APIs
+  - Git
+
+experience:
+  - company: "Current Company"
+    title: "Software Engineer"
+    location: "Bengaluru, India"
+    start: "2022-01"
+    end: "present"
+    bullets:
+      - "Built and maintained Python services processing daily batch files."
+      - "Wrote SQL queries and automated data validation checks."
+
+education:
+  - degree: "B.Tech, Computer Science"
+    institution: "Your University"
+    year: "2021"
+    location: "India"
+
+certifications: []
+
+projects: []
+#  - name: "Project name"
+#    description: "One line about what it does and impact."
+#    tech: [Python, FastAPI]
+
+languages: ["English"]

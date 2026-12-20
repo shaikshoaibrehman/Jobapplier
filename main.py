@@ -1,0 +1,182 @@
+"""Job Applier Agent.
+
+  python main.py --mode all                  # 24/7: Telegram bot + scheduled search/apply/digest
+  python main.py --mode search [--dry-run]   # one search cycle
+  python main.py --mode apply [--dry-run] [--job ID]
+  python main.py --mode test-tailor (--job ID | --jd-file jd.txt --title T --company C)
+  python main.py --mode test-email           # sends one test email with your base resume to yourself
+  python main.py --mode refresh-sponsors     # download UK/NL official sponsor registers
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import datetime as dt
+import json
+import logging
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+from telegram import Bot
+from telegram.ext import Application, ContextTypes
+
+from src import db
+from src.config import DB_PATH, RESUME_DIR, config, ensure_dirs, profile, secrets
+from src.filtering.relevance import required_years
+from src.telegram_bot.notifier import Notifier
+from src.utils import setup_logging
+
+log = logging.getLogger("main")
+
+
+def build_agent(bot: Bot | None):
+    from src.agent import Agent
+
+    return Agent(Notifier(bot, secrets().telegram_chat_id))
+
+
+# ---------------- 24/7 mode ----------------
+def run_forever(with_scheduler: bool) -> None:
+    s, cfg = secrets(), config()
+    if not s.telegram_bot_token:
+        sys.exit("TELEGRAM_BOT_TOKEN missing in .env — run: python setup_wizard.py")
+    from src.telegram_bot.handlers import register
+
+    async def on_start(application: Application) -> None:
+        await agent.notifier.text("🤖 Job Applier Agent started. /status for health, /help for commands.")
+
+    app = Application.builder().token(s.telegram_bot_token).post_init(on_start).build()
+    agent = build_agent(app.bot)
+    app.bot_data["agent"] = agent
+    register(app, s.telegram_chat_id)
+
+    async def search_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        try:
+            await agent.search_cycle()
+        except Exception as exc:
+            log.exception("Search cycle crashed")
+            await agent.alert_once("search_crash", f"Search cycle crashed: {exc}", 3)
+
+    async def apply_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        try:
+            await agent.apply_cycle()
+        except Exception as exc:
+            log.exception("Apply cycle crashed")
+            await agent.alert_once("apply_crash", f"Apply cycle crashed: {exc}", 3)
+
+    async def digest_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        await agent.send_digest()
+
+    if with_scheduler:
+        sc = cfg.scheduler
+        hh, mm = (int(x) for x in sc.digest_time.split(":"))
+        jq = app.job_queue
+        jq.run_repeating(search_job, interval=sc.search_interval_minutes * 60, first=15, name="search")
+        jq.run_repeating(apply_job, interval=sc.apply_interval_minutes * 60, first=180, name="apply")
+        jq.run_daily(digest_job, time=dt.time(hh, mm, tzinfo=ZoneInfo(sc.timezone)), name="digest")
+    log.info("Agent running (scheduler=%s). Press Ctrl+C to stop.", with_scheduler)
+    app.run_polling(drop_pending_updates=True)
+
+
+# ---------------- one-shot modes ----------------
+async def with_bot(coro_factory):
+    s = secrets()
+    if s.telegram_bot_token:
+        async with Bot(s.telegram_bot_token) as bot:
+            return await coro_factory(build_agent(bot))
+    return await coro_factory(build_agent(None))
+
+
+def print_search(report) -> None:
+    evs = sorted(report.evaluations, key=lambda e: (e.status != "queued", -e.relevance))
+    print(f"\nScanned {report.found} listings, {report.new} new. Errors: {len(report.errors)}")
+    for key, err in list(report.errors.items())[:10]:
+        print(f"  ! {key}: {err[:150]}")
+    print(f"\n{'STATUS':8} {'MATCH':5} {'VISA':12} {'CC':3} TITLE @ COMPANY  [reason]")
+    for e in evs[:60]:
+        L = e.listing
+        print(f"{e.status:8} {e.relevance:5.2f} {e.visa.status + f' {e.visa.confidence:.2f}':12} {e.country or '--':3} "
+              f"{L.title[:55]} @ {L.company[:30]}  [{e.reason or L.source}]")
+
+
+async def test_tailor(agent, args) -> None:
+    from src.tailoring import docx_builder
+    from src.tailoring.tailor import prepare_resume
+
+    if args.job:
+        job = db.Job.get_by_id(args.job)
+        rv = await prepare_resume(job, agent.applier.tailor, config().tailoring.generate_pdf)
+        print(f"Resume: {rv.best_path}\nChanges: {rv.changes}\nKeywords: {rv.keywords_added}\n"
+              f"Experience: {rv.experience_adjustment}")
+        return
+    if not args.jd_file:
+        sys.exit("Use --job ID or --jd-file path")
+    text = Path(args.jd_file).read_text(encoding="utf-8")
+    job = SimpleNamespace(title=args.title or "Software Engineer", company=args.company or "Test Co", description=text,
+                          required_years=required_years(text))
+    t = await agent.applier.tailor.tailor(job.title, job.company, job.description, job.required_years)
+    out = docx_builder.build(t, agent.prof, RESUME_DIR / "test_tailored.docx")
+    print(json.dumps({"docx": str(out), "used_llm": t.used_llm, "years_text": t.years_text,
+                      "experience_adjustment": t.experience_adjustment, "keywords_added": t.keywords_added,
+                      "changes": t.changes, "summary": t.summary, "skills": t.skills}, indent=2))
+
+
+async def test_email(agent, args) -> None:
+    from src.applying import email_apply
+    from src.tailoring import docx_builder
+
+    s, prof = secrets(), profile()
+    t = agent.applier.tailor.base(None)
+    path = docx_builder.build(t, prof, RESUME_DIR / "test_base_resume.docx")
+    job = SimpleNamespace(title="Test Role", company="Test Company", location_raw="London, UK")
+    subject, body = await email_apply.compose(agent.llm, prof, job, t.years_text, [])
+    msg_id = await email_apply.send(s, s.gmail_address, f"[TEST] {subject}", body, path)
+    print(f"Sent test email to {s.gmail_address} (Message-ID {msg_id})\n\n{subject}\n\n{body}")
+
+
+async def run_once(args) -> None:
+    if args.mode == "refresh-sponsors":
+        async def go(agent):
+            await agent.sponsors.refresh()
+    elif args.mode == "search":
+        async def go(agent):
+            report = await agent.search_cycle(dry_run=args.dry_run, force=True)
+            print_search(report)
+    elif args.mode == "apply":
+        async def go(agent):
+            outcomes = await agent.apply_cycle(dry_run=args.dry_run, force=True, job_ids=[args.job] if args.job else None)
+            print("\n".join(outcomes) or "Nothing queued.")
+    elif args.mode == "test-tailor":
+        async def go(agent):
+            await test_tailor(agent, args)
+    else:
+        async def go(agent):
+            await test_email(agent, args)
+    await with_bot(go)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Autonomous job applier agent")
+    parser.add_argument("--mode", default="all",
+                        choices=["all", "bot", "search", "apply", "test-tailor", "test-email", "refresh-sponsors"])
+    parser.add_argument("--dry-run", action="store_true", help="search: don't save; apply: fill but don't submit/send")
+    parser.add_argument("--job", type=int, help="job id (apply / test-tailor)")
+    parser.add_argument("--jd-file", help="job description text file (test-tailor)")
+    parser.add_argument("--title")
+    parser.add_argument("--company")
+    parser.add_argument("--verbose", action="store_true")
+    args = parser.parse_args()
+
+    setup_logging(logging.DEBUG if args.verbose else logging.INFO)
+    ensure_dirs()
+    db.init_db(DB_PATH)
+    if args.mode in ("all", "bot"):
+        run_forever(with_scheduler=args.mode == "all")
+    else:
+        asyncio.run(run_once(args))
+
+
+if __name__ == "__main__":
+    main()

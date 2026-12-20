@@ -1,0 +1,28 @@
+# Answers for application-form questions. The first rule whose regex matches the
+# question label (case-insensitive) wins. Profile fields (name, email, phone, links,
+# location, current company/title) are filled automatically and need no rule.
+rules:
+  - patterns: ["require.*sponsor", "need.*sponsor", "sponsorship.*(require|need)", "visa.*(require|need)"]
+    answer: "Yes"
+  - patterns: ["authori[sz]ed to work", "right to work", "legally (eligible|allowed|permitted) to work", "eligible to work"]
+    answer: "No"
+  - patterns: ["relocat"]
+    answer: "Yes"
+  - patterns: ["notice period", "when can you start", "start date", "availability to start"]
+    answer: "{notice_period}"
+  - patterns: ["salary", "compensation", "pay expectation", "expected (ctc|pay)"]
+    answer: "{expected_salary}"
+  - patterns: ["how did you hear", "where did you (hear|find)", "source"]
+    answer: "Job board"
+  - patterns: ["years of (professional |relevant |work )?experience", "how many years"]
+    answer: "{years}"
+  - patterns: ["gender", "pronoun", "race", "ethnic", "veteran", "disabilit", "sexual orientation", "transgender"]
+    answer: "Decline to self-identify"
+  - patterns: ["previously (worked|employed)", "worked (for|at) .* before", "former employee"]
+    answer: "No"
+  - patterns: ["background check", "willing to (undergo|travel)", "comfortable", "agree", "consent", "acknowledge", "18 years"]
+    answer: "Yes"
+  - patterns: ["english.*(proficien|level|fluent)"]
+    answer: "Fluent"
+  - patterns: ["current (location|city|country)", "where are you (based|located)"]
+    answer: "{location}"

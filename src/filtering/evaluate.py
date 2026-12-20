@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from src.config import AppConfig, Profile
+from src.filtering.location import detect_country, is_remote
+from src.filtering.relevance import fingerprint, relevance, required_years
+from src.filtering.visa import VisaDetector, VisaResult
+from src.models import JobListing
+
+
+@dataclass
+class Evaluation:
+    listing: JobListing
+    fingerprint: str
+    country: str | None
+    remote: bool
+    visa: VisaResult
+    relevance: float
+    required_years: int | None
+    status: str  # queued | filtered
+    reason: str | None
+
+
+def evaluate(listing: JobListing, cfg: AppConfig, prof: Profile, visa: VisaDetector) -> Evaluation:
+    country = listing.country_code or detect_country(listing.location)
+    remote = listing.remote or is_remote(listing.location, listing.title)
+    text = f"{listing.title}\n{listing.location}\n{listing.description}"
+    low = text.lower()
+    req = required_years(listing.description)
+    targets = (prof.target_titles or []) + cfg.search.keywords
+    score = relevance(listing.title, listing.description, targets, prof.skills, prof.years, req,
+                      cfg.tailoring.experience_round_up)
+    visa_result = visa.detect(text, country, listing.company)
+
+    reason = None
+    if country in cfg.search.exclude_countries:
+        reason = f"excluded country {country}"
+    elif phrase := next((p for p in cfg.search.exclude_phrases if p.lower() in low), None):
+        reason = f"excluded phrase '{phrase}'"
+    elif remote and not cfg.search.include_remote_worldwide and not country:
+        reason = "remote (no relocation)"
+    elif visa_result.status == "no":
+        reason = "no visa sponsorship"
+    elif cfg.filters.require_visa and visa_result.confidence < cfg.filters.visa_min_confidence:
+        reason = f"visa confidence {visa_result.confidence:.2f} below threshold"
+    elif score < cfg.filters.min_relevance:
+        reason = f"relevance {score:.2f} below threshold"
+
+    return Evaluation(
+        listing=listing,
+        fingerprint=fingerprint(listing.company, listing.title, country),
+        country=country,
+        remote=remote,
+        visa=visa_result,
+        relevance=score,
+        required_years=req,
+        status="filtered" if reason else "queued",
+        reason=reason,
+    )

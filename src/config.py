@@ -1,0 +1,228 @@
+from __future__ import annotations
+
+import datetime as dt
+import functools
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parent.parent
+CONFIG_DIR = ROOT / "config"
+DATA_DIR = ROOT / "data"
+DB_PATH = DATA_DIR / "jobs.db"
+SPONSOR_DIR = DATA_DIR / "sponsors"
+BROWSER_DIR = DATA_DIR / "browser"
+RESUME_DIR = ROOT / "resumes" / "tailored"
+LOG_DIR = ROOT / "logs"
+SCREENSHOT_DIR = LOG_DIR / "screenshots"
+
+
+class Secrets(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore")
+
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    gmail_address: str = ""
+    gmail_app_password: str = ""
+    gmail_smtp_port: int = 587
+    ollama_host: str = "http://localhost:11434"
+    ollama_model: str = "qwen2.5:7b-instruct"
+
+
+class SearchCfg(BaseModel):
+    keywords: list[str] = []
+    locations: list[str] = []
+    jobspy_sites: list[str] = ["linkedin", "indeed", "glassdoor", "google"]
+    results_per_query: int = 25
+    hours_old: int = 72
+    queries_per_cycle: int = 6
+    exclude_countries: list[str] = ["IN"]
+    exclude_phrases: list[str] = []
+    include_remote_worldwide: bool = False
+    boards: list[str] = ["arbeitnow", "remotive", "remoteok"]
+    ats_polling: bool = True
+    ats_companies_per_cycle: int = 40
+
+
+class FilterCfg(BaseModel):
+    require_visa: bool = True
+    visa_min_confidence: float = 0.4
+    min_relevance: float = 0.35
+
+
+class ApplyCfg(BaseModel):
+    enabled: bool = True
+    ats_enabled: list[str] = ["greenhouse", "lever", "ashby", "smartrecruiters", "workable"]
+    email_enabled: bool = True
+    min_relevance_to_auto_apply: float = 0.5
+    max_per_day: int = 40
+    max_per_company_30d: int = 2
+    email_max_per_day: int = 20
+    email_max_per_domain_per_day: int = 3
+    batch_size: int = 5
+    headless: bool = True
+    slow_mo_ms: int = 0
+    llm_free_text_answers: bool = True
+
+
+class TailorCfg(BaseModel):
+    experience_round_up: int = 1
+    generate_pdf: bool = True
+    max_skills: int = 20
+
+
+class SchedulerCfg(BaseModel):
+    search_interval_minutes: int = 60
+    apply_interval_minutes: int = 30
+    digest_time: str = "08:00"
+    timezone: str = "Asia/Kolkata"
+    health_no_jobs_hours: int = 6
+
+
+class LlmCfg(BaseModel):
+    timeout_seconds: int = 240
+    temperature: float = 0.3
+    num_ctx: int = 8192
+
+
+class SponsorCfg(BaseModel):
+    enabled: bool = True
+    refresh_days: int = 7
+
+
+class AppConfig(BaseModel):
+    search: SearchCfg = SearchCfg()
+    filters: FilterCfg = FilterCfg()
+    apply: ApplyCfg = ApplyCfg()
+    tailoring: TailorCfg = TailorCfg()
+    scheduler: SchedulerCfg = SchedulerCfg()
+    llm: LlmCfg = LlmCfg()
+    sponsor_registers: SponsorCfg = SponsorCfg()
+
+
+class Role(BaseModel):
+    company: str
+    title: str
+    location: str = ""
+    start: str
+    end: str = "present"
+    bullets: list[str] = []
+
+
+class Education(BaseModel):
+    degree: str
+    institution: str
+    year: str = ""
+    location: str = ""
+
+
+class Project(BaseModel):
+    name: str
+    description: str = ""
+    tech: list[str] = []
+
+
+class Profile(BaseModel):
+    name: str
+    email: str
+    phone: str = ""
+    location: str = ""
+    linkedin: str = ""
+    github: str = ""
+    website: str = ""
+    headline: str = ""
+    summary: str = ""
+    total_experience_years: float | None = None
+    visa_note: str = ""
+    notice_period: str = "30 days"
+    expected_salary: str = "Negotiable"
+    target_titles: list[str] = []
+    skills: list[str] = []
+    experience: list[Role] = []
+    education: list[Education] = []
+    certifications: list[str] = []
+    projects: list[Project] = []
+    languages: list[str] = []
+
+    @property
+    def first_name(self) -> str:
+        return self.name.split()[0] if self.name else ""
+
+    @property
+    def last_name(self) -> str:
+        parts = self.name.split()
+        return " ".join(parts[1:]) if len(parts) > 1 else ""
+
+    @property
+    def current_role(self) -> Role | None:
+        return self.experience[0] if self.experience else None
+
+    @property
+    def years(self) -> float:
+        if self.total_experience_years is not None:
+            return float(self.total_experience_years)
+        starts = [parse_ym(r.start) for r in self.experience if parse_ym(r.start)]
+        if not starts:
+            return 0.0
+        return round((dt.date.today() - min(starts)).days / 365.25, 1)
+
+
+def parse_ym(value: str) -> dt.date | None:
+    try:
+        y, m = str(value).strip().split("-")[:2]
+        return dt.date(int(y), int(m), 1)
+    except (ValueError, AttributeError):
+        return None
+
+
+class AnswerRule(BaseModel):
+    patterns: list[str]
+    answer: str
+
+
+class Answers(BaseModel):
+    rules: list[AnswerRule] = Field(default_factory=list)
+
+
+def load_yaml(name: str) -> dict:
+    path = CONFIG_DIR / name
+    if not path.exists():
+        return {}
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
+@functools.cache
+def secrets() -> Secrets:
+    return Secrets()
+
+
+@functools.cache
+def config() -> AppConfig:
+    return AppConfig.model_validate(load_yaml("config.yaml"))
+
+
+@functools.cache
+def profile() -> Profile:
+    return Profile.model_validate(load_yaml("profile.yaml"))
+
+
+@functools.cache
+def answers() -> Answers:
+    return Answers.model_validate(load_yaml("answers.yaml"))
+
+
+@functools.cache
+def visa_patterns() -> dict:
+    return load_yaml("visa_patterns.yaml")
+
+
+@functools.cache
+def companies() -> dict[str, list[str]]:
+    return {k: list(v or []) for k, v in load_yaml("companies.yaml").items()}
+
+
+def ensure_dirs() -> None:
+    for d in (DATA_DIR, SPONSOR_DIR, BROWSER_DIR, RESUME_DIR, LOG_DIR, SCREENSHOT_DIR):
+        d.mkdir(parents=True, exist_ok=True)

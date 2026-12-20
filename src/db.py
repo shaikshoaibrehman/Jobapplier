@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+import datetime as dt
+import json
+from pathlib import Path
+
+from peewee import (
+    BooleanField,
+    CharField,
+    DateTimeField,
+    FloatField,
+    ForeignKeyField,
+    IntegerField,
+    Model,
+    SqliteDatabase,
+    TextField,
+    fn,
+)
+
+db = SqliteDatabase(None)
+
+
+def utcnow() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+
+
+class Base(Model):
+    class Meta:
+        database = db
+
+
+class Job(Base):
+    source = CharField()
+    external_id = CharField(null=True)
+    fingerprint = CharField(unique=True)
+    url = TextField(index=True)
+    apply_url = TextField(null=True)
+    final_url = TextField(null=True)
+    ats_type = CharField(null=True)
+    ats_token = CharField(null=True)
+    ats_job_id = CharField(null=True)
+    apply_email = CharField(null=True)
+    title = CharField()
+    company = CharField()
+    location_raw = CharField(default="")
+    country_code = CharField(null=True)
+    remote = BooleanField(default=False)
+    description = TextField(default="")
+    posted_at = DateTimeField(null=True)
+    found_at = DateTimeField(default=utcnow, index=True)
+    visa_status = CharField(default="unknown")
+    visa_confidence = FloatField(default=0.0)
+    visa_evidence = TextField(default="[]")
+    visa_type = CharField(null=True)
+    known_sponsor = BooleanField(default=False)
+    relevance = FloatField(default=0.0)
+    required_years = IntegerField(null=True)
+    # filtered | queued | applying | applied | email_sent | manual_pending | manual_done | failed | ignored
+    status = CharField(default="queued", index=True)
+    status_reason = TextField(null=True)
+    closed_at = DateTimeField(null=True)
+    updated_at = DateTimeField(default=utcnow)
+
+    @property
+    def evidence(self) -> list[str]:
+        return json.loads(self.visa_evidence or "[]")
+
+    def set_status(self, status: str, reason: str | None = None) -> None:
+        self.status, self.status_reason, self.updated_at = status, reason, utcnow()
+        self.save()
+
+
+class ResumeVersion(Base):
+    job = ForeignKeyField(Job, backref="resumes", on_delete="CASCADE")
+    docx_path = TextField()
+    pdf_path = TextField(null=True)
+    keywords_added = TextField(default="[]")
+    changes = TextField(default="[]")
+    experience_adjustment = TextField(default="{}")
+    model = CharField(default="")
+    created_at = DateTimeField(default=utcnow)
+
+    @property
+    def best_path(self) -> str:
+        return self.pdf_path or self.docx_path
+
+
+class Application(Base):
+    job = ForeignKeyField(Job, backref="applications", on_delete="CASCADE")
+    resume = ForeignKeyField(ResumeVersion, null=True)
+    method = CharField()  # ats | email | manual
+    status = CharField()  # submitted | failed | manual_pending | manual_done | dry_run
+    company = CharField(default="")
+    to_email = CharField(null=True)
+    subject = TextField(null=True)
+    body = TextField(null=True)
+    confirmation = TextField(null=True)
+    error = TextField(null=True)
+    screenshot_path = TextField(null=True)
+    created_at = DateTimeField(default=utcnow, index=True)
+
+
+class SearchRun(Base):
+    source = CharField()
+    query = CharField(default="")
+    found = IntegerField(default=0)
+    new = IntegerField(default=0)
+    error = TextField(null=True)
+    duration_secs = FloatField(default=0.0)
+    ran_at = DateTimeField(default=utcnow, index=True)
+
+
+class AtsCompany(Base):
+    ats = CharField()
+    token = CharField()
+    origin = CharField(default="seed")  # seed | discovered
+    active = BooleanField(default=True)
+    failures = IntegerField(default=0)
+    last_polled = DateTimeField(null=True)
+
+    class Meta:
+        indexes = ((("ats", "token"), True),)
+
+
+class Setting(Base):
+    key = CharField(unique=True)
+    value = TextField(default="")
+
+
+MODELS = [Job, ResumeVersion, Application, SearchRun, AtsCompany, Setting]
+
+
+def init_db(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db.init(str(path), pragmas={"journal_mode": "wal", "foreign_keys": 1, "busy_timeout": 10000})
+    db.connect(reuse_if_open=True)
+    db.create_tables(MODELS)
+
+
+def get_setting(key: str, default: str = "") -> str:
+    row = Setting.get_or_none(Setting.key == key)
+    return row.value if row else default
+
+
+def set_setting(key: str, value) -> None:
+    Setting.insert(key=key, value=str(value)).on_conflict(
+        conflict_target=[Setting.key], update={Setting.value: str(value)}
+    ).execute()
+
+
+def is_paused() -> bool:
+    return get_setting("paused", "0") == "1"
+
+
+def day_start() -> dt.datetime:
+    return utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def count_applications_since(since: dt.datetime, method: str | None = None, company: str | None = None) -> int:
+    q = Application.select().where(
+        Application.created_at >= since, Application.status == "submitted"
+    )
+    if method:
+        q = q.where(Application.method == method)
+    if company:
+        q = q.where(fn.LOWER(Application.company) == company.lower())
+    return q.count()
+
+
+def status_counts(since: dt.datetime | None = None) -> dict[str, int]:
+    q = Job.select(Job.status, fn.COUNT(Job.id).alias("n")).group_by(Job.status)
+    if since:
+        q = q.where(Job.found_at >= since)
+    return {r.status: r.n for r in q}

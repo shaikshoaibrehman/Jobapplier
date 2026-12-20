@@ -1,0 +1,151 @@
+"""Wires search, apply, digest and health checks together. Used by the scheduler, Telegram and CLI."""
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import logging
+
+import httpx
+from peewee import fn
+
+from src import db
+from src.applying.orchestrator import ApplyOrchestrator
+from src.config import SPONSOR_DIR, answers, companies, config, profile, secrets, visa_patterns
+from src.filtering.sponsor_registers import SponsorIndex
+from src.filtering.visa import VisaDetector
+from src.llm.ollama_client import OllamaClient
+from src.sources.orchestrator import SearchOrchestrator, SearchReport, source_counts_since, sync_seed_companies
+from src.telegram_bot.notifier import Notifier, flag
+from src.utils import USER_AGENT
+
+log = logging.getLogger(__name__)
+
+
+class Agent:
+    def __init__(self, notifier: Notifier):
+        self.cfg, self.prof, self.secrets = config(), profile(), secrets()
+        self.notifier = notifier
+        self.llm = OllamaClient(self.secrets.ollama_host, self.secrets.ollama_model, self.cfg.llm.timeout_seconds,
+                                self.cfg.llm.temperature, self.cfg.llm.num_ctx)
+        self.sponsors = SponsorIndex(SPONSOR_DIR)
+        self.sponsors.load()
+        self.visa = VisaDetector(visa_patterns(), self.sponsors.lookup)
+        self.searcher = SearchOrchestrator(self.cfg, self.prof, self.visa)
+        self.applier = ApplyOrchestrator(self.cfg, self.prof, answers(), self.secrets, self.llm, notifier)
+        self.search_lock, self.apply_lock = asyncio.Lock(), asyncio.Lock()
+        sync_seed_companies(companies())
+
+    # ---------- cycles ----------
+    async def search_cycle(self, dry_run: bool = False, force: bool = False) -> SearchReport | None:
+        if (db.is_paused() and not force) or self.search_lock.locked():
+            return None
+        async with self.search_lock:
+            if self.cfg.sponsor_registers.enabled and self.sponsors.stale(self.cfg.sponsor_registers.refresh_days):
+                await self.sponsors.refresh()
+            report = await self.searcher.run(dry_run=dry_run)
+            if not dry_run:
+                await self.notifier.new_jobs(report.queued)
+                await self._source_health(report)
+            return report
+
+    async def apply_cycle(self, dry_run: bool = False, force: bool = False, job_ids: list[int] | None = None) -> list[str]:
+        if (db.is_paused() and not force) or self.apply_lock.locked():
+            return []
+        async with self.apply_lock:
+            ok, message = await self.llm.health()
+            if not ok:
+                await self.alert_once("llm", f"{message}. Resumes will use your base profile until fixed.", 6)
+            outcomes = await self.applier.run_cycle(dry_run=dry_run, job_ids=job_ids)
+            if outcomes:
+                log.info("Apply cycle: %s", outcomes)
+            return outcomes
+
+    # ---------- health ----------
+    async def alert_once(self, key: str, message: str, hours: float) -> None:
+        last = db.get_setting(f"alert:{key}")
+        if last and db.utcnow() - dt.datetime.fromisoformat(last) < dt.timedelta(hours=hours):
+            return
+        db.set_setting(f"alert:{key}", db.utcnow().isoformat())
+        await self.notifier.alert(message)
+
+    async def _source_health(self, report: SearchReport) -> None:
+        names = {"jobspy", *self.cfg.search.boards}
+        for name in names:
+            failed = any(k.startswith(f"{name}:") for k in report.errors)
+            key = f"fail:{name}"
+            if name in report.sources_ok or not failed:
+                db.set_setting(key, 0)
+                continue
+            count = int(db.get_setting(key, "0")) + 1
+            db.set_setting(key, count)
+            if count == 3:
+                sample = next(v for k, v in report.errors.items() if k.startswith(f"{name}:"))
+                await self.notifier.alert(f"Source '{name}' failed 3 cycles in a row: {sample}")
+        last_new = db.get_setting("last_new_job_at")
+        hours = self.cfg.scheduler.health_no_jobs_hours
+        if last_new and db.utcnow() - dt.datetime.fromisoformat(last_new) > dt.timedelta(hours=hours):
+            await self.alert_once("no_jobs", f"No new jobs found in the last {hours}h. Check sources / keywords.", hours)
+
+    async def track_outcomes(self) -> int:
+        """Mark applied jobs whose posting disappeared (often means the role was filled)."""
+        since = db.utcnow() - dt.timedelta(days=45)
+        jobs = list(db.Job.select().where(db.Job.status.in_(["applied", "email_sent", "manual_done"]),
+                                          db.Job.closed_at.is_null(), db.Job.updated_at >= since).limit(100))
+        closed = 0
+        async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20, follow_redirects=True) as client:
+            for job in jobs:
+                if job.source in ("linkedin", "indeed", "glassdoor", "google"):
+                    continue
+                try:
+                    resp = await client.get(job.url)
+                except httpx.HTTPError:
+                    continue
+                if resp.status_code in (404, 410):
+                    job.closed_at = db.utcnow()
+                    job.save()
+                    closed += 1
+        return closed
+
+    # ---------- reporting ----------
+    def stats_text(self, days: int = 7) -> str:
+        since = db.utcnow() - dt.timedelta(days=days)
+        counts = db.status_counts(since)
+        found = sum(counts.values())
+        passed = found - counts.get("filtered", 0)
+        apps = (db.Application.select(db.Application.method, db.Application.status, fn.COUNT(db.Application.id).alias("n"))
+                .where(db.Application.created_at >= since).group_by(db.Application.method, db.Application.status))
+        by = {(a.method, a.status): a.n for a in apps}
+        return (f"📈 <b>Last {days} day(s)</b>\n"
+                f"🔍 New jobs seen: {found}\n🛂 Passed visa+match filters: {passed}\n"
+                f"✅ Auto-applied (web): {by.get(('ats', 'submitted'), 0)}  |  ❌ web failed→manual: {by.get(('ats', 'failed'), 0)}\n"
+                f"📧 Emailed: {by.get(('email', 'submitted'), 0)}\n"
+                f"📬 Manual handoffs: {by.get(('manual', 'manual_pending'), 0) + by.get(('manual', 'manual_done'), 0)}\n"
+                f"⏳ Still queued: {db.Job.select().where(db.Job.status == 'queued').count()}")
+
+    async def digest_text(self) -> str:
+        since = db.utcnow() - dt.timedelta(days=1)
+        runs = db.SearchRun.select(fn.SUM(db.SearchRun.found).alias("f"), fn.COUNT(db.SearchRun.id).alias("n")) \
+            .where(db.SearchRun.ran_at >= since).get()
+        counts = db.status_counts(since)
+        visa_yes = db.Job.select().where(db.Job.found_at >= since, db.Job.visa_status == "yes").count()
+        countries = sorted(source_counts_since(since).items(), key=lambda kv: -kv[1])[:10]
+        pending = db.Job.select().where(db.Job.status == "manual_pending").count()
+        total_apps = db.Application.select().where(db.Application.status == "submitted").count()
+        closed = await self.track_outcomes()
+        avg = db.Job.select(fn.AVG(db.Job.relevance)).where(db.Job.status.in_(["applied", "email_sent"])).scalar() or 0
+        return (
+            f"📊 <b>DAILY DIGEST — {dt.date.today():%d %b %Y}</b>\n"
+            f"🔍 Search calls: {runs.n or 0}  |  listings scanned: {runs.f or 0}\n"
+            f"📥 New jobs: {sum(counts.values())}  (passed filters: {sum(counts.values()) - counts.get('filtered', 0)})\n"
+            f"🛂 Visa explicitly mentioned: {visa_yes}\n"
+            f"✅ Web applied: {db.count_applications_since(since, method='ats')}  |  "
+            f"📧 Emailed: {db.count_applications_since(since, method='email')}\n"
+            f"📬 Manual pending (all time): {pending}  |  ⏳ queued: {counts.get('queued', 0)}\n"
+            f"🌍 Countries: {' '.join(f'{flag(c)}{n}' for c, n in countries) or '-'}\n"
+            f"🗂 Postings closed since applying: {closed}\n"
+            f"📈 All-time applications: {total_apps}  |  avg match {avg:.0%}\n"
+            f"/pending to see jobs waiting for you"
+        )
+
+    async def send_digest(self) -> None:
+        await self.notifier.text(await self.digest_text())

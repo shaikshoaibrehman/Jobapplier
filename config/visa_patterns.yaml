@@ -1,0 +1,94 @@
+positive_universal:
+  - "visa sponsor"
+  - "sponsor visa"
+  - "sponsor your visa"
+  - "visa support"
+  - "support your visa"
+  - "support with your visa"
+  - "visa assistance"
+  - "visa and relocation"
+  - "work permit provided"
+  - "work permit support"
+  - "willing to sponsor"
+  - "we sponsor"
+  - "sponsorship available"
+  - "sponsorship is available"
+  - "sponsorship provided"
+  - "immigration support"
+  - "relocation support"
+  - "relocation assistance"
+  - "relocation package"
+  - "open to international candidates"
+  - "candidates from abroad"
+
+negative:
+  - "no visa sponsorship"
+  - "not able to sponsor"
+  - "unable to sponsor"
+  - "cannot sponsor"
+  - "can not sponsor"
+  - "will not sponsor"
+  - "won't sponsor"
+  - "do not sponsor"
+  - "does not sponsor"
+  - "not sponsor"
+  - "sponsorship is not available"
+  - "sponsorship not available"
+  - "no sponsorship"
+  - "without the need for sponsorship"
+  - "without requiring sponsorship"
+  - "without requiring visa sponsorship"
+  - "must have the right to work"
+  - "must have right to work"
+  - "must already have the right to work"
+  - "must be authorized to work"
+  - "must be authorised to work"
+  - "must be eligible to work"
+  - "citizens only"
+  - "citizenship is required"
+  - "must be a us citizen"
+  - "must be a u.s. citizen"
+  - "us citizenship is required"
+  - "u.s. citizenship is required"
+  - "us citizenship required"
+  - "u.s. citizenship required"
+  - "permanent residents only"
+  - "green card holders only"
+  - "no relocation assistance"
+  - "no relocation support"
+  - "relocation is not provided"
+  - "relocation not provided"
+  - "local candidates only"
+  - "eu citizens only"
+
+# Negative only in these countries (clearance there normally requires citizenship).
+negative_by_country:
+  US: ["security clearance", "active clearance", "ts/sci"]
+  GB: ["security clearance", "sc clearance", "dv clearance", "sc cleared", "dv cleared"]
+  AU: ["security clearance", "baseline clearance", "nv1", "nv2"]
+  CA: ["security clearance"]
+  NZ: ["security clearance"]
+
+# Country-specific visa names. A hit counts as positive and sets visa_type.
+by_country:
+  GB: ["skilled worker visa", "skilled worker sponsorship", "tier 2", "certificate of sponsorship", "sponsor licence"]
+  US: ["h-1b", "h1b", "h1-b", "o-1 visa", "e-3 visa", "tn visa"]
+  CA: ["lmia", "global talent stream", "canadian work permit"]
+  AU: ["482 visa", "tss visa", "subclass 482", "skills in demand visa", "186 visa"]
+  NZ: ["accredited employer work visa", "aewv"]
+  DE: ["eu blue card", "blue card", "chancenkarte"]
+  NL: ["highly skilled migrant", "kennismigrant", "30% ruling", "30% tax ruling"]
+  IE: ["critical skills employment permit", "general employment permit", "stamp 1"]
+  SG: ["employment pass", "s pass", "ep sponsorship"]
+  MY: ["employment pass"]
+  JP: ["engineer/specialist in humanities", "work visa sponsorship", "certificate of eligibility"]
+  CH: ["work permit b", "b permit", "l permit", "swiss work permit"]
+  LU: ["luxembourg work permit"]
+  FR: ["talent passport", "passeport talent"]
+  AE: ["employment visa", "residence visa", "visa provided", "uae visa"]
+  SA: ["iqama", "work visa provided", "ksa visa"]
+  QA: ["qid", "residence permit", "work visa provided"]
+
+# In these countries the employer applies for the work visa as standard practice,
+# so jobs get a baseline "likely sponsored" score even without keywords.
+employer_sponsored_by_default: [AE, SA, QA, KW, OM, BH]

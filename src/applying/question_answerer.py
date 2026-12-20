@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import json
+import logging
+import re
+
+from src.config import Answers, Profile
+from src.llm import prompts
+from src.llm.ollama_client import LLMError, OllamaClient
+
+log = logging.getLogger(__name__)
+
+
+_WORK_AUTH = re.compile(r"sponsor|visa|work (authori[sz]ation|permit)|right to work|authori[sz]ed to work|"
+                        r"eligib\w* to work|immigration", re.I)
+
+
+def _clean_label(label: str) -> str:
+    return re.sub(r"\s+", " ", label.replace("*", "")).strip()
+
+
+def best_option(answer: str, options: list[str]) -> str | None:
+    if not options:
+        return answer
+    a = answer.strip().lower()
+    opts = [(o, o.strip().lower()) for o in options if o.strip() and not o.lower().startswith(("select", "choose", "--"))]
+    for o, low in opts:
+        if low == a:
+            return o
+    if a in ("yes", "no"):
+        return next((o for o, low in opts if re.match(rf"{a}\b", low)), None)
+    if "decline" in a or "prefer not" in a:
+        return next((o for o, low in opts if re.search(r"decline|prefer not|don.?t wish|not to (say|answer|disclose)|rather not", low)), None)
+    for o, low in opts:
+        if low.startswith(a) or a in low:
+            return o
+    for o, low in opts:
+        if low in a and len(low) > 2:
+            return o
+    return None
+
+
+class Answerer:
+    def __init__(self, prof: Profile, answers: Answers, llm: OllamaClient | None, use_llm: bool,
+                 job_title: str = "", company: str = "", years_text: str = ""):
+        self.prof, self.answers, self.llm, self.use_llm = prof, answers, llm, use_llm
+        self.job_title, self.company = job_title, company
+        role = prof.current_role
+        country = prof.location.split(",")[-1].strip() if prof.location else ""
+        self.years = str(int(prof.years)) if not years_text else re.sub(r"\D.*", "", years_text) or str(int(prof.years))
+        website = prof.website or prof.github or prof.linkedin
+        self.profile_map: list[tuple[re.Pattern, str]] = [
+            (re.compile(p, re.I), v) for p, v in [
+                (r"\b(first|given|fore) ?name\b|^first$", prof.first_name),
+                (r"\b(last|family|sur) ?name\b|^surname$|^last$", prof.last_name),
+                (r"preferred (first )?name", prof.first_name),
+                (r"^(full )?name$|^your (full )?name$|^legal name$|^candidate name$", prof.name),
+                (r"e-?mail", prof.email),
+                (r"phone|mobile|telephone|contact number", prof.phone),
+                (r"linkedin", prof.linkedin),
+                (r"github", prof.github),
+                (r"website|portfolio|personal (site|url)|^url$|other (link|url)", website),
+                (r"current (company|employer)|^company( name)?$|^employer$|^organi[sz]ation$|^org$", role.company if role else ""),
+                (r"current (job )?title|^title$|current (role|position)", role.title if role else ""),
+                (r"^country$|country of residence", country),
+                (r"^(current )?(city|location)\b|^address$|where are you (currently )?(based|located)", prof.location),
+            ]
+        ]
+
+    def _fill(self, template: str) -> str:
+        return template.format(notice_period=self.prof.notice_period, expected_salary=self.prof.expected_salary,
+                               years=self.years, location=self.prof.location)
+
+    def static(self, label: str) -> str | None:
+        text = _clean_label(label)
+        if not text:
+            return None
+        for pattern, value in self.profile_map:
+            if pattern.search(text):
+                return value or None
+        for rule in self.answers.rules:
+            if any(re.search(p, text, re.I) for p in rule.patterns):
+                return self._fill(rule.answer)
+        return None
+
+    async def answer(self, label: str, kind: str, options: list[str] | None = None, required: bool = False) -> str | None:
+        options = options or []
+        if not options and kind in ("text", "long text") and self.prof.visa_note and _WORK_AUTH.search(label):
+            return self.prof.visa_note
+        static = self.static(label)
+        if static:
+            chosen = best_option(static, options)
+            if chosen:
+                return chosen
+        if not required or not self.use_llm or not self.llm:
+            return None
+        return await self._llm_answer(label, kind, options)
+
+    async def _llm_answer(self, label: str, kind: str, options: list[str]) -> str | None:
+        options_block = f"OPTIONS: {json.dumps(options)}" if options else ""
+        profile = {
+            "name": self.prof.name, "location": self.prof.location, "years_experience": self.years,
+            "headline": self.prof.headline, "summary": self.prof.summary, "skills": self.prof.skills,
+            "current_role": self.prof.current_role.model_dump() if self.prof.current_role else None,
+            "education": [e.model_dump() for e in self.prof.education], "needs_visa_sponsorship": True,
+            "notice_period": self.prof.notice_period, "expected_salary": self.prof.expected_salary,
+        }
+        try:
+            data = await self.llm.json(prompts.ANSWER_SYSTEM, prompts.ANSWER_PROMPT.format(
+                question=_clean_label(label), kind=kind, options_block=options_block, title=self.job_title,
+                company=self.company, profile=json.dumps(profile)[:4000]))
+        except LLMError as exc:
+            log.info("LLM answer failed for '%s': %s", label, exc)
+            return None
+        answer = str(data.get("answer") or "").strip()
+        if not answer:
+            return None
+        return best_option(answer, options) if options else answer

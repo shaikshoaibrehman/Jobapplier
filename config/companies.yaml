@@ -1,0 +1,50 @@
+# Companies whose public ATS job boards are polled directly (free, official JSON APIs).
+# Token = the slug in the company's job-board URL, e.g. boards.greenhouse.io/<token>,
+# jobs.lever.co/<token>, jobs.ashbyhq.com/<token>, jobs.smartrecruiters.com/<token>,
+# apply.workable.com/<token>.
+# This is a seed list: invalid tokens are disabled automatically after repeated failures,
+# and new tokens are discovered automatically from job links found by the other sources.
+greenhouse:
+  - airbnb
+  - stripe
+  - databricks
+  - gitlab
+  - cloudflare
+  - datadog
+  - figma
+  - coinbase
+  - dropbox
+  - elastic
+  - mongodb
+  - twilio
+  - monzo
+  - n26
+  - gocardless
+  - checkout
+  - babbel
+  - getyourguide
+  - celonis
+  - adyen
+  - grab
+  - careem
+  - canonical
+  - hellofresh
+  - zalando
+lever:
+  - palantir
+  - spotify
+  - plaid
+  - wolt
+  - binance
+ashby:
+  - openai
+  - notion
+  - ramp
+  - linear
+  - deel
+  - supabase
+smartrecruiters:
+  - Visa
+  - BoschGroup
+  - Wise
+workable: []

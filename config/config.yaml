@@ -1,0 +1,83 @@
+search:
+  # Job titles / skill phrases to search. Edit to match your profile.
+  keywords:
+    - "Python Developer"
+    - "Software Engineer"
+    - "Backend Engineer"
+    - "Data Engineer"
+  # Locations searched on LinkedIn / Indeed / Glassdoor / Google Jobs (guest, no login).
+  # Each cycle takes the next `queries_per_cycle` (keyword, location) pairs round-robin.
+  locations:
+    - "United Kingdom"
+    - "Germany"
+    - "Netherlands"
+    - "Ireland"
+    - "United Arab Emirates"
+    - "Saudi Arabia"
+    - "Qatar"
+    - "Singapore"
+    - "Malaysia"
+    - "Japan"
+    - "Australia"
+    - "Canada"
+    - "United States"
+    - "Switzerland"
+    - "Luxembourg"
+    - "France"
+  jobspy_sites: [linkedin, indeed, glassdoor, google]
+  results_per_query: 25
+  hours_old: 72
+  queries_per_cycle: 6
+  exclude_countries: [IN]
+  exclude_phrases:
+    - "india only"
+    - "only candidates based in india"
+    - "must be based in india"
+    - "pan india"
+  include_remote_worldwide: false
+  boards: [arbeitnow, remotive, remoteok]
+  ats_polling: true
+  ats_companies_per_cycle: 40
+
+filters:
+  require_visa: true
+  # Jobs pass when visa status is not "no" and confidence >= this value.
+  visa_min_confidence: 0.4
+  min_relevance: 0.35
+
+apply:
+  enabled: true
+  ats_enabled: [greenhouse, lever, ashby, smartrecruiters, workable]
+  email_enabled: true
+  min_relevance_to_auto_apply: 0.5
+  max_per_day: 40
+  max_per_company_30d: 2
+  email_max_per_day: 20
+  email_max_per_domain_per_day: 3
+  batch_size: 5
+  headless: true
+  slow_mo_ms: 0
+  llm_free_text_answers: true
+
+tailoring:
+  # 0 = honest framing ("3+ years"). 1 = if a job asks for N years and you have N-1, state N years.
+  # WARNING: visa processes verify experience letters; a mismatch can cause refusal.
+  experience_round_up: 1
+  generate_pdf: true
+  max_skills: 20
+
+scheduler:
+  search_interval_minutes: 60
+  apply_interval_minutes: 30
+  digest_time: "08:00"
+  timezone: "Asia/Kolkata"
+  health_no_jobs_hours: 6
+
+llm:
+  timeout_seconds: 240
+  temperature: 0.3
+  num_ctx: 8192
+
+sponsor_registers:
+  enabled: true
+  refresh_days: 7

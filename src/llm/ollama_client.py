@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import json
+import logging
+
+import httpx
+
+log = logging.getLogger(__name__)
+
+
+class LLMError(Exception):
+    pass
+
+
+class OllamaClient:
+    def __init__(self, host: str, model: str, timeout: int = 240, temperature: float = 0.3, num_ctx: int = 8192):
+        self.host, self.model = host.rstrip("/"), model
+        self.timeout, self.temperature, self.num_ctx = timeout, temperature, num_ctx
+
+    async def _chat(self, system: str, prompt: str, as_json: bool) -> str:
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            "stream": False,
+            "options": {"temperature": self.temperature, "num_ctx": self.num_ctx},
+        }
+        if as_json:
+            payload["format"] = "json"
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.post(f"{self.host}/api/chat", json=payload)
+                resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise LLMError(f"Ollama request failed: {exc}") from exc
+        return resp.json().get("message", {}).get("content", "")
+
+    async def json(self, system: str, prompt: str, retries: int = 2) -> dict:
+        last = None
+        for _ in range(retries + 1):
+            content = await self._chat(system, prompt, as_json=True)
+            try:
+                data = json.loads(content)
+                if isinstance(data, dict):
+                    return data
+            except json.JSONDecodeError as exc:
+                last = exc
+            log.debug("LLM returned invalid JSON, retrying: %s", content[:200])
+        raise LLMError(f"LLM did not return valid JSON: {last}")
+
+    async def text(self, system: str, prompt: str) -> str:
+        return (await self._chat(system, prompt, as_json=False)).strip()
+
+    async def health(self) -> tuple[bool, str]:
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                resp = await client.get(f"{self.host}/api/tags")
+                resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            return False, f"Ollama not reachable at {self.host}: {exc}"
+        models = [m.get("name", "") for m in resp.json().get("models", [])]
+        if not any(m == self.model or m.split(":")[0] == self.model for m in models):
+            return False, f"Model '{self.model}' not pulled. Run: ollama pull {self.model}"
+        return True, "ok"

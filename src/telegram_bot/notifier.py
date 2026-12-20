@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import json
+import logging
+from html import escape
+from pathlib import Path
+
+from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.constants import ParseMode
+from telegram.error import TelegramError
+
+from src import db
+
+log = logging.getLogger(__name__)
+
+
+def flag(code: str | None) -> str:
+    if not code or len(code) != 2 or not code.isalpha():
+        return "🌍"
+    return "".join(chr(0x1F1E6 + ord(c) - 65) for c in code.upper())
+
+
+def job_line(job: db.Job) -> str:
+    return (f"<b>{escape(job.title)}</b>\n🏢 {escape(job.company)}  |  {flag(job.country_code)} "
+            f"{escape(job.location_raw or job.country_code or '')}")
+
+
+def visa_line(job: db.Job) -> str:
+    label = {"yes": "Visa sponsorship mentioned", "likely": "Likely sponsors"}.get(job.visa_status, "Visa unclear")
+    extra = f" ({escape(job.visa_type)})" if job.visa_type else ""
+    sponsor = "  |  on official sponsor register" if job.known_sponsor else ""
+    return f"🛂 {label}{extra}  {job.visa_confidence:.0%}{sponsor}"
+
+
+def manual_keyboard(job_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("✅ Done, applied", callback_data=f"applied:{job_id}"),
+        InlineKeyboardButton("❌ Not interested", callback_data=f"reject:{job_id}"),
+    ]])
+
+
+class Notifier:
+    def __init__(self, bot: Bot | None, chat_id: str):
+        self.bot, self.chat_id = bot, chat_id
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.bot and self.chat_id)
+
+    async def text(self, message: str, keyboard: InlineKeyboardMarkup | None = None) -> None:
+        if not self.enabled:
+            log.info("[telegram disabled] %s", message)
+            return
+        try:
+            for start in range(0, len(message), 4000):
+                await self.bot.send_message(self.chat_id, message[start:start + 4000], parse_mode=ParseMode.HTML,
+                                            disable_web_page_preview=True,
+                                            reply_markup=keyboard if start + 4000 >= len(message) else None)
+        except TelegramError as exc:
+            log.warning("Telegram send failed: %s", exc)
+
+    async def document(self, path: str | Path, caption: str, keyboard: InlineKeyboardMarkup | None = None) -> None:
+        if not self.enabled:
+            log.info("[telegram disabled] %s (%s)", caption, path)
+            return
+        try:
+            with open(path, "rb") as fh:
+                await self.bot.send_document(self.chat_id, fh, caption=caption[:1024], parse_mode=ParseMode.HTML,
+                                             reply_markup=keyboard)
+        except (TelegramError, OSError) as exc:
+            log.warning("Telegram document send failed (%s), sending text instead", exc)
+            await self.text(caption, keyboard)
+
+    async def photo(self, path: str | None, caption: str) -> None:
+        if not (self.enabled and path and Path(path).exists()):
+            return
+        try:
+            with open(path, "rb") as fh:
+                await self.bot.send_document(self.chat_id, fh, caption=caption[:1024], parse_mode=ParseMode.HTML)
+        except (TelegramError, OSError) as exc:
+            log.warning("Telegram screenshot send failed: %s", exc)
+
+    async def new_jobs(self, jobs: list[db.Job], limit: int = 10) -> None:
+        if not jobs:
+            return
+        lines = [f"🆕 <b>{len(jobs)} new matching job(s)</b> (queued for auto-apply)\n"]
+        for job in jobs[:limit]:
+            lines.append(f"#{job.id} {job_line(job)}\n{visa_line(job)}\n🎯 Match {job.relevance:.0%}  |  "
+                         f"<a href=\"{escape(job.url)}\">open</a>\n")
+        if len(jobs) > limit:
+            lines.append(f"…and {len(jobs) - limit} more. /jobs to list.")
+        await self.text("\n".join(lines))
+
+    async def applied(self, job: db.Job, resume: db.ResumeVersion, confirmation: str, dry_run: bool = False) -> None:
+        keywords = json.loads(resume.keywords_added or "[]")
+        adj = json.loads(resume.experience_adjustment or "{}")
+        head = "🧪 DRY RUN (form filled, not submitted)" if dry_run else f"✅ AUTO-APPLIED ({escape(job.ats_type or 'web form')})"
+        caption = (f"{head}\n{job_line(job)}\n{visa_line(job)}\n📄 Resume tailored: +{len(keywords)} keywords"
+                   f"{', experience stated as ' + escape(str(adj.get('stated'))) if adj.get('rule') == 'round_up' else ''}\n"
+                   f"🔖 {escape(confirmation or '')}\n🔗 {escape(job.url)}")
+        await self.document(resume.best_path, caption)
+
+    async def email_sent(self, job: db.Job, resume: db.ResumeVersion, to: str, subject: str) -> None:
+        caption = (f"📧 EMAIL APPLICATION SENT\n{job_line(job)}\n📨 To: {escape(to)}\n✉️ {escape(subject)}\n"
+                   f"📄 Tailored resume attached\n🔗 {escape(job.url)}")
+        await self.document(resume.best_path, caption)
+
+    async def manual(self, job: db.Job, resume: db.ResumeVersion | None, reason: str, url: str | None,
+                     screenshot: str | None = None) -> None:
+        caption = (f"📬 MANUAL APPLY NEEDED  #{job.id}\n{job_line(job)}\n{visa_line(job)}\n🎯 Match {job.relevance:.0%}\n"
+                   f"❓ Reason: {escape(reason)}\n🔗 {escape(url or job.url)}\n"
+                   f"Tailored resume attached. Tap a button (or /approve {job.id}) once done.")
+        if resume:
+            await self.document(resume.best_path, caption, manual_keyboard(job.id))
+        else:
+            await self.text(caption, manual_keyboard(job.id))
+        await self.photo(screenshot, f"Screenshot for #{job.id} ({escape(reason[:200])})")
+
+    async def alert(self, message: str) -> None:
+        await self.text(f"⚠️ <b>Agent alert</b>\n{escape(message)}")

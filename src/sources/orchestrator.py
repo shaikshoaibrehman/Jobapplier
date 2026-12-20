@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+
+import httpx
+from peewee import fn
+
+from src import db
+from src.ats import AUTO_ATS
+from src.config import AppConfig, Profile
+from src.filtering.evaluate import Evaluation, evaluate
+from src.filtering.relevance import title_score
+from src.filtering.visa import VisaDetector
+from src.models import JobListing
+from src.sources import ats_boards, boards, jobspy_source
+from src.utils import USER_AGENT
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class SearchReport:
+    found: int = 0
+    new: int = 0
+    queued: list[db.Job] = field(default_factory=list)
+    evaluations: list[Evaluation] = field(default_factory=list)
+    errors: dict[str, str] = field(default_factory=dict)
+    sources_ok: set[str] = field(default_factory=set)
+
+
+def sync_seed_companies(seed: dict[str, list[str]]) -> None:
+    rows = [{"ats": ats, "token": t, "origin": "seed"} for ats, tokens in seed.items() if ats in AUTO_ATS for t in tokens]
+    if rows:
+        db.AtsCompany.insert_many(rows).on_conflict_ignore().execute()
+
+
+class SearchOrchestrator:
+    def __init__(self, cfg: AppConfig, prof: Profile, visa: VisaDetector):
+        self.cfg, self.prof, self.visa = cfg, prof, visa
+        self.targets = (prof.target_titles or []) + cfg.search.keywords
+
+    def title_ok(self, title: str) -> bool:
+        return title_score(title, self.targets) >= 0.5
+
+    def _next_queries(self) -> list[tuple[str, str]]:
+        s = self.cfg.search
+        pairs = [(k, loc) for loc in s.locations for k in s.keywords]
+        if not pairs:
+            return []
+        cursor = int(db.get_setting("jobspy_cursor", "0")) % len(pairs)
+        n = min(s.queries_per_cycle, len(pairs))
+        db.set_setting("jobspy_cursor", (cursor + n) % len(pairs))
+        return [pairs[(cursor + i) % len(pairs)] for i in range(n)]
+
+    async def _timed(self, name: str, query: str, coro, report: SearchReport) -> list[JobListing]:
+        start = time.monotonic()
+        error = None
+        listings: list[JobListing] = []
+        try:
+            result = await coro
+            listings, errs = result if isinstance(result, tuple) else (result, [])
+            if errs:
+                error = "; ".join(errs)
+        except ats_boards.NotFound:
+            error = "not found"
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {str(exc)[:200]}"
+        if error:
+            report.errors[f"{name}:{query}"] = error
+            log.warning("Source %s (%s) error: %s", name, query, error)
+        if listings or not error:
+            report.sources_ok.add(name)
+        db.SearchRun.create(source=name, query=query[:250], found=len(listings), error=error,
+                            duration_secs=round(time.monotonic() - start, 1))
+        return listings
+
+    async def collect(self, report: SearchReport) -> list[JobListing]:
+        s = self.cfg.search
+        tasks = []
+        for kw, loc in self._next_queries():
+            coro = asyncio.to_thread(jobspy_source.fetch, s.jobspy_sites, kw, loc, s.results_per_query, s.hours_old)
+            tasks.append(self._timed("jobspy", f"{kw} @ {loc}", coro, report))
+
+        client = httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=45, follow_redirects=True)
+        for name in s.boards:
+            if fetcher := boards.BOARDS.get(name):
+                tasks.append(self._timed(name, "", fetcher(client, s.keywords, self.title_ok), report))
+
+        companies: list[db.AtsCompany] = []
+        if s.ats_polling:
+            sem = asyncio.Semaphore(8)
+            companies = list(db.AtsCompany.select().where(db.AtsCompany.active == True)  # noqa: E712
+                             .order_by(db.AtsCompany.last_polled.asc()).limit(s.ats_companies_per_cycle))
+            for c in companies:
+                tasks.append(self._timed(c.ats, c.token,
+                                         ats_boards.fetch_company(client, c.ats, c.token, self.title_ok, sem), report))
+        try:
+            results = await asyncio.gather(*tasks)
+        finally:
+            await client.aclose()
+
+        for c in companies:
+            failed = report.errors.get(f"{c.ats}:{c.token}")
+            c.failures = c.failures + 1 if failed else 0
+            c.active = c.failures < 3
+            c.last_polled = db.utcnow()
+            c.save()
+        return [listing for batch in results for listing in batch]
+
+    async def run(self, dry_run: bool = False) -> SearchReport:
+        report = SearchReport()
+        listings = await self.collect(report)
+        report.found = len(listings)
+        seen: set[str] = set()
+        for listing in listings:
+            if listing.ats_type in AUTO_ATS and listing.ats_token:
+                db.AtsCompany.insert(ats=listing.ats_type, token=listing.ats_token, origin="discovered").on_conflict_ignore().execute()
+            ev = evaluate(listing, self.cfg, self.prof, self.visa)
+            if ev.fingerprint in seen or not listing.url:
+                continue
+            seen.add(ev.fingerprint)
+            exists = db.Job.select().where((db.Job.fingerprint == ev.fingerprint) | (db.Job.url == listing.url)).exists()
+            if exists:
+                continue
+            report.new += 1
+            report.evaluations.append(ev)
+            if dry_run:
+                continue
+            job = self._persist(ev)
+            if job.status == "queued":
+                report.queued.append(job)
+        report.queued.sort(key=lambda j: -j.relevance)
+        if not dry_run:
+            db.set_setting("last_search_at", db.utcnow().isoformat())
+            if report.new:
+                db.set_setting("last_new_job_at", db.utcnow().isoformat())
+        log.info("Search done: found=%d new=%d queued=%d errors=%d", report.found, report.new,
+                 len(report.queued), len(report.errors))
+        return report
+
+    @staticmethod
+    def _persist(ev: Evaluation) -> db.Job:
+        L = ev.listing
+        email = next(iter(L.emails), None)
+        return db.Job.create(
+            source=L.source, external_id=L.external_id, fingerprint=ev.fingerprint, url=L.url, apply_url=L.apply_url,
+            ats_type=L.ats_type, ats_token=L.ats_token, ats_job_id=L.ats_job_id, apply_email=email,
+            title=L.title[:250], company=L.company[:250], location_raw=L.location[:250], country_code=ev.country,
+            remote=ev.remote, description=L.description, posted_at=L.posted_at, visa_status=ev.visa.status,
+            visa_confidence=ev.visa.confidence, visa_evidence=json.dumps(ev.visa.evidence), visa_type=ev.visa.visa_type,
+            known_sponsor=ev.visa.known_sponsor, relevance=ev.relevance, required_years=ev.required_years,
+            status=ev.status, status_reason=ev.reason,
+        )
+
+
+def source_counts_since(since) -> dict[str, int]:
+    q = (db.Job.select(db.Job.country_code, fn.COUNT(db.Job.id).alias("n"))
+         .where(db.Job.found_at >= since, db.Job.status != "filtered").group_by(db.Job.country_code))
+    return {r.country_code or "??": r.n for r in q}
