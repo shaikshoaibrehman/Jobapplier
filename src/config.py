@@ -56,6 +56,9 @@ class FilterCfg(BaseModel):
     require_visa: bool = True
     visa_min_confidence: float = 0.4
     min_relevance: float = 0.35
+    must_apply_terms: list[str] = ["Python", "AI", "ML", "machine learning", "artificial intelligence", "LLM",
+                                   "GenAI", "generative AI", "deep learning", "NLP"]
+    must_apply_requires_tech_title: bool = True
 
 
 class ApplyCfg(BaseModel):

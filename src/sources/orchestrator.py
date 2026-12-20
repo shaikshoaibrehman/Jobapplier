@@ -15,7 +15,7 @@ from src import db
 from src.ats import AUTO_ATS
 from src.config import AppConfig, Profile
 from src.filtering.evaluate import Evaluation, evaluate
-from src.filtering.relevance import title_score
+from src.filtering.relevance import must_apply_term, title_score
 from src.filtering.visa import VisaDetector
 from src.models import JobListing
 from src.sources import ats_boards, ats_discovery, boards, jobspy_source
@@ -58,8 +58,12 @@ class SearchOrchestrator:
         self.cfg, self.prof, self.visa = cfg, prof, visa
         self.targets = (prof.target_titles or []) + cfg.search.keywords
 
-    def title_ok(self, title: str) -> bool:
-        return title_score(title, self.targets) >= self.cfg.search.title_min_score
+    def title_ok(self, title: str, description: str = "") -> bool:
+        """Cheap pre-filter for boards that list every job a company has (sales, HR...)."""
+        if title_score(title, self.targets) >= self.cfg.search.title_min_score:
+            return True
+        f = self.cfg.filters
+        return must_apply_term(title, description, f.must_apply_terms, f.must_apply_requires_tech_title) is not None
 
     def _next_queries(self) -> list[tuple[str, str]]:
         s = self.cfg.search

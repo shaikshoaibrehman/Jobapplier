@@ -37,7 +37,7 @@ async def greenhouse(client: httpx.AsyncClient, token: str, title_ok) -> list[Jo
     data = await _get_json(client, f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs", params={"content": "true"})
     out = []
     for j in data.get("jobs", []):
-        if not title_ok(j.get("title", "")):
+        if not title_ok(j.get("title", ""), html_to_text(j.get("content"))):
             continue
         company = (j.get("company_name") or _pretty(token)).strip()
         out.append(JobListing(
@@ -54,7 +54,7 @@ async def lever(client: httpx.AsyncClient, token: str, title_ok) -> list[JobList
     data = await _get_json(client, f"https://api.lever.co/v0/postings/{token}", params={"mode": "json"})
     out = []
     for j in data:
-        if not title_ok(j.get("text", "")):
+        if not title_ok(j.get("text", ""), j.get("descriptionPlain") or ""):
             continue
         cats = j.get("categories") or {}
         lists = "\n\n".join(f"{x.get('text', '')}\n{html_to_text(x.get('content'))}" for x in j.get("lists") or [])
@@ -76,7 +76,7 @@ async def ashby(client: httpx.AsyncClient, token: str, title_ok) -> list[JobList
         return await _ashby_board_page(client, token, title_ok)
     out = []
     for j in data.get("jobs", []):
-        if not title_ok(j.get("title", "")):
+        if not title_ok(j.get("title", ""), j.get("descriptionPlain") or ""):
             continue
         country = (((j.get("address") or {}).get("postalAddress") or {}).get("addressCountry")) or ""
         location = ", ".join(filter(None, [j.get("location"), country]))
@@ -156,7 +156,7 @@ async def workable(client: httpx.AsyncClient, token: str, title_ok) -> list[JobL
     data = await _get_json(client, f"https://apply.workable.com/api/v1/widget/accounts/{token}", params={"details": "true"})
     out = []
     for j in data.get("jobs", []):
-        if not title_ok(j.get("title", "")):
+        if not title_ok(j.get("title", ""), html_to_text(j.get("description"))):
             continue
         shortcode = j.get("shortcode") or j.get("url", "").rstrip("/").split("/")[-1]
         out.append(JobListing(

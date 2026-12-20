@@ -90,7 +90,7 @@ def test_ashby_falls_back_to_board_page():
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await ats_boards.ashby(client, "acme", lambda t: "Engineer" in t)
+            return await ats_boards.ashby(client, "acme", lambda t, d="": "Engineer" in t)
 
     jobs = asyncio.run(run())
     assert len(jobs) == 1 and jobs[0].url.endswith("0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b") and jobs[0].location == "London"

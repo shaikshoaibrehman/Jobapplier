@@ -27,9 +27,9 @@ async def arbeitnow(client: httpx.AsyncClient, keywords: list[str], title_ok) ->
         if not data:
             break
         for j in data:
-            if not title_ok(j.get("title", "")):
-                continue
             desc = html_to_text(j.get("description"))
+            if not title_ok(j.get("title", ""), desc):
+                continue
             if j.get("visa_sponsorship"):
                 desc += "\n\nVisa sponsorship available."
             out.append(_with_ats(JobListing(
@@ -47,7 +47,7 @@ async def remotive(client: httpx.AsyncClient, keywords: list[str], title_ok) -> 
         resp.raise_for_status()
         for j in resp.json().get("jobs", []):
             job_id = str(j.get("id") or "")
-            if not job_id or job_id in seen or not title_ok(j.get("title", "")):
+            if not job_id or job_id in seen or not title_ok(j.get("title", ""), html_to_text(j.get("description"))):
                 continue
             seen.add(job_id)
             out.append(_with_ats(JobListing(
@@ -69,7 +69,7 @@ async def remoteok(client: httpx.AsyncClient, keywords: list[str], title_ok) -> 
     # The first element is a legal notice, not a job; filtering on "position" handles it even if it's dropped.
     for j in data:
         title = (j.get("position") or "") if isinstance(j, dict) else ""
-        if not title or not title_ok(title):
+        if not title or not title_ok(title, html_to_text(j.get("description"))):
             continue
         out.append(_with_ats(JobListing(
             source="remoteok", external_id=str(j.get("id")), url=j.get("url", ""), apply_url=j.get("apply_url"),

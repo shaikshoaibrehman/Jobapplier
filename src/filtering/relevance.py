@@ -45,6 +45,30 @@ def required_years(text: str) -> int | None:
     return min(found) if found else None
 
 
+_TECH_TITLE = re.compile(
+    r"engineer|developer|programmer|scientist|analyst|architect|\bsde\b|\bswe\b|devops|\bsre\b|\bqa\b|test|"
+    r"automation|data|machine learning|\bml\b|\bai\b|software|back.?end|full.?stack|platform|cloud|technical|"
+    r"\bit\b|consultant", re.I)
+
+
+def term_in(text: str, term: str) -> bool:
+    """Acronyms (AI, ML, LLM) match case-sensitively as whole words, so "AI" doesn't match "said" or "Aim"."""
+    if term.isupper() and len(term) <= 6:
+        return re.search(rf"(?<![A-Za-z]){re.escape(term)}(?![A-Za-z])", text) is not None
+    return contains_term(text.lower(), term)
+
+
+def must_apply_term(title: str, description: str, terms: list[str], require_tech_title: bool) -> str | None:
+    """A must-apply term in the title always counts; in the description only for technical job titles
+    (every job at an AI company mentions "AI", including Sales and HR)."""
+    for term in terms:
+        if term_in(title, term):
+            return term
+    if require_tech_title and not _TECH_TITLE.search(title):
+        return None
+    return next((term for term in terms if term_in(description, term)), None)
+
+
 def relevance(title: str, description: str, targets: list[str], skills: list[str],
               user_years: float, req_years: int | None, round_up: int) -> float:
     t = title_score(title, targets)

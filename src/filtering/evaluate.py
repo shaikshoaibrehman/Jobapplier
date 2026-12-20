@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from src.config import AppConfig, Profile
 from src.filtering.location import detect_country, is_remote
-from src.filtering.relevance import fingerprint, relevance, required_years, role_key
+from src.filtering.relevance import fingerprint, must_apply_term, relevance, required_years, role_key
 from src.filtering.visa import VisaDetector, VisaResult
 from src.models import JobListing
 
@@ -32,6 +32,10 @@ def evaluate(listing: JobListing, cfg: AppConfig, prof: Profile, visa: VisaDetec
     targets = (prof.target_titles or []) + cfg.search.keywords
     score = relevance(listing.title, listing.description, targets, prof.skills, prof.years, req,
                       cfg.tailoring.experience_round_up)
+    f = cfg.filters
+    if must_apply_term(listing.title, listing.description, f.must_apply_terms, f.must_apply_requires_tech_title):
+        # Must-apply jobs (e.g. Python / AI) pass the match filter and are auto-applied regardless of score.
+        score = max(score, f.min_relevance, cfg.apply.min_relevance_to_auto_apply)
     visa_result = visa.detect(text, country, listing.company)
 
     reason = None

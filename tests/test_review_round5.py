@@ -60,7 +60,7 @@ def test_unknown_applier_fails_cleanly(prof, answers, tmp_path):
 def _run(fetcher, handler, keywords=("Backend Engineer",)):
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await fetcher(client, list(keywords), lambda t: "Engineer" in t)
+            return await fetcher(client, list(keywords), lambda t, d="": "Engineer" in t)
     return asyncio.run(go())
 
 

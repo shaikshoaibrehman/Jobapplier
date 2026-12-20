@@ -224,3 +224,33 @@ def test_lever_like_location_autocomplete_and_language_grid(prof, answers, tmp_p
 
     result = asyncio.run(run())
     assert result.status == "submitted", result.error
+
+
+# ---------- always apply to Python / AI jobs ----------
+def test_python_and_ai_jobs_always_pass_and_auto_apply(prof):
+    from src.filtering.evaluate import evaluate
+
+    cfg = AppConfig.model_validate({"search": {"keywords": ["Backend Engineer"]}})
+    visa = VisaDetector(visa_patterns())
+    base = dict(source="linkedin", url="u", company="Acme", location="Berlin, Germany")
+    sponsor = " Visa sponsorship provided."
+    cases = {
+        "Data Analyst": ("SQL dashboards, some Python scripting." + sponsor, True),   # Python in description
+        "AI Engineer": ("Build models." + sponsor, True),                            # AI in title
+        "Account Executive": ("Sell our AI platform." + sponsor, False),             # sales job at AI company
+        "Account Executive (AI)": ("Sell." + sponsor, True),                          # AI in title always counts
+        "Java Developer": ("Spring, Kafka. We said hello." + sponsor, False),          # 'said' is not 'AI'
+        "Python Developer": ("Python." + " Must have the right to work in Germany.", False),  # visa filter wins
+    }
+    for title, (desc, expected) in cases.items():
+        ev = evaluate(JobListing(title=title, description=desc, **base), cfg, prof, visa)
+        assert (ev.status == "queued") == expected, (title, ev.reason)
+        if expected:
+            assert ev.relevance >= cfg.apply.min_relevance_to_auto_apply, title
+
+
+def test_board_prefilter_keeps_python_jobs_with_other_titles(prof):
+    s = _searcher(prof, [])
+    assert s.title_ok("Data Scientist", "We use Python and PyTorch")
+    assert not s.title_ok("Office Manager", "We use Python")
+    assert s.title_ok("Backend Engineer")

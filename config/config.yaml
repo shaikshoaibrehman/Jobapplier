@@ -24,8 +24,7 @@ search:
     - "Switzerland"
     - "Luxembourg"
     - "France"
-  # "google" is supported but returned "no job data" for every query in live runs; add it back to try again.
-  jobspy_sites: [linkedin, indeed, glassdoor, bayt, seek, hellowork, zip_recruiter]
+  jobspy_sites: [linkedin, indeed, glassdoor, google, bayt, seek, hellowork, zip_recruiter]
   # Regional sites only run for the locations they cover (sites not listed run for every location).
   site_locations:
     bayt: ["United Arab Emirates", "Saudi Arabia", "Qatar", "Kuwait", "Oman", "Bahrain"]
@@ -63,6 +62,13 @@ filters:
   # Jobs pass when visa status is not "no" and confidence >= this value.
   visa_min_confidence: 0.4
   min_relevance: 0.35
+  # Jobs mentioning any of these are always kept and auto-applied, whatever their match score
+  # (visa and India filters still apply). Short UPPERCASE terms match as exact words (AI, ML, LLM).
+  must_apply_terms: ["Python", "AI", "ML", "machine learning", "artificial intelligence", "LLM", "GenAI",
+                     "generative AI", "deep learning", "NLP"]
+  # true: a term found only in the description counts just for technical titles (engineer, developer, data...),
+  # so Sales/HR/Marketing jobs at AI companies are skipped. Set false to apply to those too.
+  must_apply_requires_tech_title: true
 
 apply:
   enabled: true

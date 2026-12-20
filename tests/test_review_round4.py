@@ -40,7 +40,7 @@ def test_smartrecruiters_paginates_skips_known_and_survives_detail_errors(memdb)
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await ats_boards.smartrecruiters(client, "acme", lambda t: "Engineer" in t)
+            return await ats_boards.smartrecruiters(client, "acme", lambda t, d="": "Engineer" in t)
 
     jobs = asyncio.run(run())
     assert sorted(detail_calls) == ["120", "130", "2"]  # job 1 already known, page 2 fetched
