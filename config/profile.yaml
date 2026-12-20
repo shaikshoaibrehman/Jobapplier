@@ -1,55 +1,132 @@
 # YOUR master resume as structured data. This is the single source of truth:
 # tailoring only rewords/reorders this content, it never adds employers, titles, dates or degrees.
-name: "Your Full Name"
-email: "yourname.jobs@gmail.com"
-phone: "+91 90000 00000"
-location: "Bengaluru, India"
-linkedin: "https://www.linkedin.com/in/your-handle"
-github: ""
+name: "Shaik Shoaib Rehman"
+email: "shoaibrehmanshoaibs@gmail.com"
+phone: "+91-8106261011"
+location: "Bangalore, India"
+linkedin: "https://linkedin.com/in/shaikshoaibrehman"
+github: "https://github.com/shaikshoaibrehman"
 website: ""
-headline: "Software Engineer"
+headline: "Software Engineer II | Python Backend Engineering | REST APIs | Microservices | Cloud & AI Integration"
 summary: >
-  Software engineer with experience building backend services and data pipelines in Python and SQL.
+  Software Engineer with 3+ years of experience in Python Backend Development,
+  REST API Development, and scalable application engineering. Skilled in Python,
+  Django, FastAPI, SQL, database optimization, and microservices, with experience
+  in building backend services, integrating APIs, debugging complex issues, and
+  improving application reliability and performance. Familiar with AWS, CI/CD,
+  automated testing, and Generative AI technologies, including LLMs and
+  Retrieval-Augmented Generation (RAG). Focused on writing clean, maintainable
+  code and delivering reliable, production-ready software solutions.
+
 # Leave empty to compute from the earliest experience start date.
 total_experience_years:
+
 # Reused verbatim in free-text work-authorisation form fields and in application email footers.
 visa_note: "I am an Indian national and will require visa sponsorship to work in this country."
 notice_period: "30 days"
 expected_salary: "Negotiable"
 
-# Job titles you are targeting (used for relevance scoring together with search keywords).
 target_titles:
-  - "Software Engineer"
+  - "Software Engineer II"
+  - "Python Backend Engineer"
+  - "Senior Python Backend Engineer"
+  - "Backend Software Engineer"
   - "Python Developer"
-  - "Backend Engineer"
+  - "FastAPI Developer"
+  - "Django Developer"
+  - "GenAI Engineer"
+  - "AI Backend Engineer"
+  - "Software Engineer"
 
 skills:
   - Python
-  - SQL
+  - Django
+  - Django REST Framework
+  - FastAPI
   - REST APIs
+  - Microservices
+  - PostgreSQL
+  - Redis
+  - SQL
+  - AWS
+  - LangChain
+  - LangGraph
+  - RAG
+  - LLM APIs
+  - Prompt Engineering
+  - Agentic AI
+  - Flask
+  - MySQL
+  - Docker
+  - Kubernetes
+  - CI/CD
   - Git
+  - Azure
+  - Pandas
+  - NumPy
+  - Data Pipelines
+  - ETL/ELT
+  - JWT
+  - Authentication
+  - Terraform
+  - Linux
+  - System Design
+  - OOP
 
 experience:
-  - company: "Current Company"
-    title: "Software Engineer"
-    location: "Bengaluru, India"
-    start: "2022-01"
+  - company: "Deloitte USI"
+    title: "Python Backend Engineer | GenAI"
+    location: "Bangalore, India"
+    start: "2026-01"
     end: "present"
     bullets:
-      - "Built and maintained Python services processing daily batch files."
-      - "Wrote SQL queries and automated data validation checks."
+      - "Develop Python backend components and REST APIs for enterprise healthcare applications, translating business and technical requirements into modular, maintainable implementations."
+      - "Design API services with FastAPI and microservice principles, including request validation, structured responses, exception handling, and reusable components."
+      - "Build agentic AI workflows that connect LLMs with enterprise services through tool calling, API orchestration, conditional routing, and multi-step task execution."
+      - "Implement AI orchestration and integration components using LangChain, LangGraph, and external APIs to connect agents with application services and data sources."
+      - "Apply authentication, authorization, input validation, secrets management, and error handling to strengthen the security and reliability of backend and AI workflows."
+      - "Integrate PostgreSQL, Redis, and AWS services to support data access, caching, application integrations, and cloud-based deployment."
+      - "Investigate implementation and integration issues, trace failures across workflow steps, and refine processing logic to improve correctness and maintainability."
+      - "Collaborate with stakeholders, architects, and cross-functional engineering teams on requirements, technical design, implementation, testing, and delivery."
+
+  - company: "IBM India Pvt. Ltd."
+    title: "Python Backend Developer"
+    location: "Bangalore, India"
+    start: "2024-02"
+    end: "2025-12"
+    bullets:
+      - "Developed Python backend services and REST APIs integrating external services, data sources, and AI-enabled workflow components."
+      - "Built reusable Python modules for data processing, structured-output validation, request handling, and business workflow automation."
+      - "Designed and optimized PostgreSQL queries and Redis caching to support efficient data retrieval and backend response performance."
+      - "Created Python automation scripts for repetitive data-processing and application tasks, reducing manual effort and improving workflow consistency."
+      - "Applied Django, REST API design, modular programming, exception handling, and input validation to support maintainable backend services."
+      - "Supported cloud application deployments, Git-based version control, CI/CD workflows, issue investigation, and production troubleshooting."
+      - "Worked with engineering and business stakeholders to clarify requirements, resolve implementation issues, and deliver changes within project timelines."
 
 education:
-  - degree: "B.Tech, Computer Science"
-    institution: "Your University"
-    year: "2021"
-    location: "India"
+  - degree: "Bachelor of Technology, Computer Science & Engineering"
+    institution: "R.L. Jalappa Institute of Technology, Karnataka"
+    year: "2023"
+    location: "Karnataka, India"
 
-certifications: []
+certifications:
+  - "AWS Certified AI Practitioner (AIF-C01) — Amazon Web Services (Sep 2026)"
+  - "Certified Partner Specialist — Gemini Enterprise Deployment — Google (Aug 2026)"
+  - "Claude Certified Developer — Foundations — Anthropic (Jul 2026)"
+  - "Claude Certified Architect — Foundations — Anthropic (Jul 2026)"
+  - "Microsoft Certified: Azure Developer Associate (AZ-204) — Microsoft (Jul 2023)"
+  - "Microsoft Certified: Azure Fundamentals (AZ-900) — Microsoft (Jan 2022)"
+  - "Microsoft Certified: Azure Data Fundamentals (DP-900) — Microsoft (Jan 2022)"
+  - "Associate in IT Foundation Skills (Python) — Infosys (May 2022)"
+  - "Python for Data Science — IBM (Sep 2021)"
 
-projects: []
-#  - name: "Project name"
-#    description: "One line about what it does and impact."
-#    tech: [Python, FastAPI]
+projects:
+  - name: "AI-Powered Oracle Account Deactivation Automation"
+    description: "Python-based employee offboarding workflow using LLM-based decision support, structured data validation, and AWS services to automate Oracle account deactivation, reducing manual effort by 40%."
+    tech: [Python, LangChain, FastAPI, AWS, REST APIs]
 
-languages: ["English"]
+  - name: "Intelligent Document Q&A Platform (RAG)"
+    description: "End-to-end RAG pipeline for PDF ingestion and natural-language Q&A, with ChromaDB vector indexing, semantic retrieval, and LLaMA 3.3 response generation via FastAPI endpoints."
+    tech: [Python, LangChain, FastAPI, ChromaDB, Groq, LLaMA 3.3]
+
+languages: ["English", "Hindi", "Telugu", "Urdu"]

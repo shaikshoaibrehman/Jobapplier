@@ -1,10 +1,14 @@
 search:
   # Job titles / skill phrases to search. Edit to match your profile.
   keywords:
+    - "Python Backend Engineer"
     - "Python Developer"
-    - "Software Engineer"
-    - "Backend Engineer"
-    - "Data Engineer"
+    - "Backend Engineer Python"
+    - "FastAPI Developer"
+    - "Django Developer"
+    - "GenAI Engineer Python"
+    - "AI Backend Engineer"
+    - "Software Engineer Python"
   # Locations searched on LinkedIn / Indeed / Glassdoor / Google Jobs (guest, no login).
   # Each cycle takes the next `queries_per_cycle` (keyword, location) pairs round-robin.
   locations:
