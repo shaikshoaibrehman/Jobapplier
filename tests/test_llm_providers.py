@@ -142,3 +142,22 @@ def test_search_uses_screener(memdb, prof):
     s.collect = collect
     report = asyncio.run(s.run())
     assert [j.company for j in report.queued] == ["B"] and report.ai_rejected == 1
+
+
+def test_blocked_or_empty_response_rotates_to_next_model(monkeypatch):
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if "flash-lite" in request.url.path:
+            return httpx.Response(200, json={"candidates": []})  # safety block
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '{"ok": 1}'}]}}]})
+
+    _patch_transport(monkeypatch, handler)
+    client = providers.GeminiClient("KEY", ["gemini-3.5-flash-lite", "gemma-4-31b-it"])
+    assert asyncio.run(client.json("s", "p")) == {"ok": 1}
+    assert any("gemma-4-31b-it" in c for c in calls) and client.model == "gemma-4-31b-it"
+
+    _patch_transport(monkeypatch, lambda r: httpx.Response(200, json={"choices": [{"message": {"content": ""}}]}))
+    with pytest.raises(LLMError, match="empty response"):
+        asyncio.run(providers.OpenAICompatClient(providers.GROQ_URL, "k", ["m1", "m2"]).json("s", "p"))

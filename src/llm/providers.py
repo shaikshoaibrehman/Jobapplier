@@ -51,6 +51,9 @@ class _ModelRotation(BaseLLM):
                 if resp.status_code >= 400:
                     errors.append(f"{model}: HTTP {resp.status_code} {resp.text[:150]}")
                     continue  # e.g. model not available for this key -> try the next one
+                if text is None:
+                    errors.append(f"{model}: empty response (safety filter?)")
+                    continue
                 self.model = model
                 return text
         raise LLMError(f"{type(self).__name__}: " + "; ".join(errors))
@@ -80,7 +83,8 @@ class GeminiClient(_ModelRotation):
         if resp.status_code >= 400:
             return resp, ""
         parts = (((resp.json().get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
-        return resp, "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        return resp, text or None  # safety block ({"candidates": []}) / empty answer -> try the next model
 
     async def health(self) -> tuple[bool, str]:
         if not self.api_key:
@@ -113,7 +117,8 @@ class OpenAICompatClient(_ModelRotation):
                                  headers={"Authorization": f"Bearer {self.api_key}"}, json=payload)
         if resp.status_code >= 400:
             return resp, ""
-        return resp, resp.json()["choices"][0]["message"]["content"] or ""
+        choices = resp.json().get("choices") or [{}]
+        return resp, (choices[0].get("message") or {}).get("content") or None  # empty -> next model
 
     async def health(self) -> tuple[bool, str]:
         if not self.api_key:
