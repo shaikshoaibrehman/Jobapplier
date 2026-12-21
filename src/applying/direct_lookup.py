@@ -45,10 +45,19 @@ def same_title(a: str, b: str) -> bool:
     return bool(wa) and len(wa & wb) / len(wa | wb) >= 0.85
 
 
+_RESULT_PARTS = re.compile(r"\s+(?:at|@)\s+|:\s+|\s+[-–|]\s+", re.I)
+
+
+def result_mentions_title(text: str, title: str) -> bool:
+    """Search result titles wrap the job title: 'Backend Engineer at Acme', 'Acme: Backend Engineer',
+    'Backend Engineer - Acme | Lever'. Any part matching the title counts ('Back-end' is not split)."""
+    return any(same_title(part, title) for part in _RESULT_PARTS.split(text or "") if part.strip())
+
+
 class DirectLookup:
     def __init__(self, web_search: bool = True, max_web_searches: int = 10):
         self.web_search, self.web_left = web_search, max_web_searches
-        self._boards: dict[tuple[str, str], list] = {}  # cache per apply cycle
+        self._boards: dict[tuple[str, str, str], list] = {}  # (ats, token, title) -> postings; per apply cycle
 
     async def _board(self, client: httpx.AsyncClient, ats: str, token: str, title: str) -> list:
         """Postings on that board with the same title. Filtering inside the fetcher keeps it cheap
@@ -65,6 +74,8 @@ class DirectLookup:
     def _pick(self, listings: list, title: str, country: str | None, strict: bool):
         """strict (a board only guessed from the company name): the country must match too, so a different
         company that happens to use the same board name is never applied to."""
+        if strict and not country:
+            return None  # a guessed board with no country to cross-check could belong to another company
         matches = [j for j in listings if same_title(j.title, title)]
         if country:
             allowed = (country,) if strict else (country, None)
@@ -105,7 +116,7 @@ class DirectLookup:
             ref = detect_ats(href)
             if not (ref and ref.ats in AUTO_ATS and ref.token and ref.job_id):
                 continue
-            if matches_company(ref.token, company) and same_title(a.get_text(" "), title):
+            if matches_company(ref.token, company) and result_mentions_title(a.get_text(" "), title):
                 db.AtsCompany.insert(ats=ref.ats, token=ref.token, origin="discovered").on_conflict_ignore().execute()
                 return ref
         return None

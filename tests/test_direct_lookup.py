@@ -101,3 +101,28 @@ def test_linkedin_job_is_applied_on_portal(memdb, prof, answers, monkeypatch):
     assert opened[0][0] == "greenhouse" and "for=acmerobotics&token=3" in opened[0][1]
     saved = db.Job.get_by_id(job.id)
     assert saved.status == "applied" and saved.ats_type == "greenhouse" and saved.source == "linkedin"
+
+
+def test_guessed_board_without_job_country_is_not_used(memdb):
+    jobs = [{"id": 5, "title": "Backend Engineer", "location": {"name": "Berlin, Germany"}}]
+    assert _find(_greenhouse(jobs), country=None) is None
+
+
+def test_search_result_title_formats():
+    from src.applying.direct_lookup import result_mentions_title
+
+    for text in ("Backend Engineer at Acme Robotics", "Acme Robotics: Backend Engineer",
+                 "Backend Engineer - Acme Robotics | Lever", "Backend Engineer @ Acme"):
+        assert result_mentions_title(text, "Backend Engineer"), text
+    assert result_mentions_title("Back-end Engineer at Acme", "Back-end Engineer")
+    assert not result_mentions_title("Senior Backend Engineer at Acme", "Backend Engineer")
+
+
+def test_web_search_accepts_at_company_format(memdb):
+    html = (f'<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fjobs.lever.co%2Facme-robotics%2F{UUID}">'
+            'Backend Engineer at Acme Robotics</a>')
+
+    def handler(request):
+        return httpx.Response(200, text=html) if request.url.host == "html.duckduckgo.com" else httpx.Response(404)
+
+    assert _find(handler, web=True) == ("lever", "acme-robotics", UUID)
