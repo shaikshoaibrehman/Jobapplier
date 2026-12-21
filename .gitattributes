@@ -1,2 +1,2 @@
-# Shell scripts must keep Linux line endings or bash on the server fails with "$'\r': command not found".
+# Shell scripts must keep Linux line endings or bash on the server fails with "$'': command not found".
 *.sh text eol=lf
