@@ -22,6 +22,8 @@ HELP = """<b>Job Applier Agent</b>
 /approve &lt;id&gt; – mark a manual job as applied
 /reject &lt;id&gt; – ignore a job
 /cv &lt;id&gt; – resend the tailored resume for a job
+/referral &lt;id&gt; – who to ask at that company + a ready referral note
+/resumecheck – check your resume for weak spots (numbers, wording, length)
 /search – run a search now
 /apply – run an apply cycle now
 /outreach – cold emails to HR: stats + last 10
@@ -152,6 +154,53 @@ async def cv(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await _agent(ctx).notifier.document(resume.best_path, f"📄 Resume for #{job.id}\n{job_line(job)}\n🔗 {escape(job.url)}")
 
 
+async def _send_referral(update: Update, ctx: ContextTypes.DEFAULT_TYPE, job_id: int) -> None:
+    from src import referral
+
+    job = db.Job.get_or_none(db.Job.id == job_id)
+    if not job:
+        await _reply(update, "Job not found. Usage: /referral &lt;id&gt;")
+        return
+    agent = _agent(ctx)
+    years = agent.applier.tailor.base(None).years_text
+    links = referral.search_links(job.company, job.title)
+    await _reply(update, (
+        f"👥 <b>Referral for #{job.id}</b> – {escape(job.title)} @ {escape(job.company)}\n\n"
+        f"1️⃣ Find people: <a href=\"{escape(links['engineers'])}\">engineers in this role</a> · "
+        f"<a href=\"{escape(links['recruiters'])}\">recruiters</a>\n"
+        f"2️⃣ Send a connection request with this note (under 300 chars):\n\n"
+        f"<code>{escape(referral.note(agent.prof, job.company, job.title, years))}</code>\n\n"
+        f"3️⃣ If they're already a connection, send this message instead:\n\n"
+        f"<code>{escape(referral.message(agent.prof, job.company, job.title, years, job.url))}</code>\n\n"
+        f"Tip: 2nd-degree connections and people who studied/worked where you did reply most often."
+    ))
+
+
+async def resumecheck(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    from src import resume_check
+
+    agent = _agent(ctx)
+    issues = resume_check.check(agent.prof)
+    await _reply(update, escape(resume_check.report(issues, [])) + "\n\n⏳ Writing suggested rewrites…")
+
+    async def rewrites():
+        suggestions = await resume_check.suggest(agent.llm, agent.prof)
+        if suggestions:
+            await agent.notifier.text(escape(resume_check.report([], suggestions).split("\n", 1)[1]))
+        else:
+            await agent.notifier.text("No rewrite suggestions (Ollama not running, or bullets already strong).")
+
+    ctx.application.create_task(_guarded(agent, "Resume check", rewrites()))
+
+
+async def referral_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    job_id = _arg_int(ctx)
+    if not job_id:
+        await _reply(update, "Usage: /referral &lt;job id&gt; (ids are shown in job messages and /pending)")
+        return
+    await _send_referral(update, ctx, job_id)
+
+
 async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     allowed = ctx.application.bot_data.get("chat_id")
@@ -160,6 +209,9 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await query.answer()
     action, _, raw_id = (query.data or "").partition(":")
     if not raw_id.isdigit():
+        return
+    if action == "referral":
+        await _send_referral(update, ctx, int(raw_id))
         return
     job = _mark(int(raw_id), "manual_done" if action == "applied" else "ignored")
     if job:
@@ -314,6 +366,7 @@ def register(app: Application, chat_id: str) -> None:
         "pending": pending, "approve": approve, "reject": reject, "cv": cv, "search": search_now, "apply": apply_now,
         "pause": pause, "resume": resume, "digest": digest, "stats": stats, "settings": settings,
         "outreach": outreach, "optout": optout, "coldemail": coldemail, "applyemail": applyemail,
+        "referral": referral_cmd, "resumecheck": resumecheck,
     }
     for name, handler in commands.items():
         app.add_handler(CommandHandler(name, handler, filters=only_me))

@@ -141,6 +141,7 @@ class OutreachDomain(Base):
     scanned_at = DateTimeField(null=True)
     found = IntegerField(default=0)
     blocked = BooleanField(default=False)  # /optout or company replied "no"
+    agency = BooleanField(default=False)  # recruitment agency (different email text)
     error = TextField(null=True)
 
 

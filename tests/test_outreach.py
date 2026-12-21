@@ -14,6 +14,12 @@ from src.outreach import campaign, composer, domains, finder, mailbox
 from src.tailoring.tailor import ResumeTailor
 
 
+@pytest.fixture(autouse=True)
+def no_agencies(monkeypatch):
+    """These tests are about company targets; agencies are tested in test_interview_helpers.py."""
+    monkeypatch.setattr(campaign, "agencies", lambda: [])
+
+
 class FakeNotifier:
     def __init__(self):
         self.calls = []

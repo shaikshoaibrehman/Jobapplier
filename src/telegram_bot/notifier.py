@@ -72,10 +72,15 @@ def visa_line(job: db.Job) -> str:
 
 
 def manual_keyboard(job_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[
-        InlineKeyboardButton("✅ Done, applied", callback_data=f"applied:{job_id}"),
-        InlineKeyboardButton("❌ Not interested", callback_data=f"reject:{job_id}"),
-    ]])
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ Done, applied", callback_data=f"applied:{job_id}"),
+         InlineKeyboardButton("❌ Not interested", callback_data=f"reject:{job_id}")],
+        [InlineKeyboardButton("👥 Get a referral", callback_data=f"referral:{job_id}")],
+    ])
+
+
+def referral_keyboard(job_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton("👥 Get a referral", callback_data=f"referral:{job_id}")]])
 
 
 class Notifier:
@@ -144,7 +149,8 @@ class Notifier:
         caption = (f"{head}  ⏰ {local_time()}\n{job_line(job)}\n{visa_line(job)}\n📄 Resume tailored: +{len(keywords)} keywords"
                    f"{', experience stated as ' + escape(str(adj.get('stated'))) if adj.get('rule') == 'round_up' else ''}\n"
                    f"🔖 {escape(confirmation or '')}\n🔗 {escape(job.url)}")
-        await self.document(resume.best_path, caption)
+        # A referral still helps after applying: recruiters look up referred applications first.
+        await self.document(resume.best_path, caption, None if dry_run else referral_keyboard(job.id))
 
     async def email_sent(self, job: db.Job, resume: db.ResumeVersion, to: str, subject: str) -> None:
         caption = (f"📧 EMAIL APPLICATION SENT  ⏰ {local_time()}\n{job_line(job)}\n📨 To: {escape(to)}\n✉️ {escape(subject)}\n"

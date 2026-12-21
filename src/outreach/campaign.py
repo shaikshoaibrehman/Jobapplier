@@ -17,7 +17,7 @@ import httpx
 
 from src import db
 from src.applying import email_apply
-from src.config import CONFIG_DIR, ROOT, AppConfig, Profile, Secrets
+from src.config import CONFIG_DIR, ROOT, AppConfig, Profile, Secrets, agencies
 from src.filtering.sponsor_registers import normalize_company
 from src.outreach import composer, domains, finder, mailbox
 from src.tailoring import docx_builder
@@ -110,7 +110,14 @@ class Outreach:
                        (J.country_code.is_null()) | (J.country_code.not_in(self.oc.exclude_countries)))
                 .order_by(J.found_at.desc()).limit(3000))
         done = {d.company_key for d in db.OutreachDomain.select(db.OutreachDomain.company_key)}
+        scanned_domains = {d.domain for d in db.OutreachDomain.select(db.OutreachDomain.domain)}
         targets: dict[str, dict] = {}
+        for a in agencies():  # recruitment agencies first: they exist to receive CVs
+            domain = domains.base_domain(a["domain"].lower().removeprefix("www."))
+            key = normalize_company(a.get("name") or domain)
+            if domain and domain not in scanned_domains and key not in done:
+                targets[key] = {"company": a.get("name") or domain, "country": a.get("country"), "domains": [domain],
+                                "roles": [], "descriptions": [], "agency": True}
         for r in rows:
             key = normalize_company(r.company)
             if not key or key in done or self._no_domain_recently(key):
@@ -160,7 +167,7 @@ class Outreach:
                       if e.email not in {f[0] for f in found}]
             db.OutreachDomain.create(domain=domain, company=t["company"], company_key=key, country=t["country"],
                                      about=result.about, roles=json.dumps(t["roles"][:5]), scanned_at=db.utcnow(),
-                                     found=len(found), error=result.error)
+                                     found=len(found), error=result.error, agency=t.get("agency", False))
             for address, kind, source in found:
                 db.OutreachContact.insert(email=address, domain=domain, company=t["company"], country=t["country"],
                                           kind=kind, source_url=source[:500]).on_conflict_ignore().execute()
@@ -203,7 +210,7 @@ class Outreach:
         years_text = self.tailor.base(None).years_text
         roles = json.loads(d.roles) if d else []
         return await composer.compose(self.llm, self.prof, contact.company, d.about if d else "", roles, years_text,
-                                      self.oc.use_llm)
+                                      self.oc.use_llm, agency=bool(d and d.agency))
 
     def can_send_now(self) -> tuple[bool, str]:
         if self.sent_today() >= self.oc.max_per_day:

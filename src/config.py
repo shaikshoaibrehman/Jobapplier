@@ -269,6 +269,11 @@ def visa_patterns() -> dict:
 
 
 @functools.cache
+def agencies() -> list[dict]:
+    return [a for a in (load_yaml("agencies.yaml").get("agencies") or []) if isinstance(a, dict) and a.get("domain")]
+
+
+@functools.cache
 def companies() -> dict[str, list[str]]:
     return {k: list(v or []) for k, v in load_yaml("companies.yaml").items()}
 

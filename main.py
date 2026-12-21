@@ -203,6 +203,12 @@ async def run_once(args) -> None:
     if args.mode == "outreach":
         async def go(agent):
             await outreach_once(agent, args)
+    elif args.mode == "resume-check":
+        async def go(agent):
+            from src import resume_check
+
+            issues = resume_check.check(agent.prof)
+            print(resume_check.report(issues, await resume_check.suggest(agent.llm, agent.prof)))
     elif args.mode == "test-outreach":
         async def go(agent):
             await test_outreach(agent)
@@ -230,7 +236,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Autonomous job applier agent")
     parser.add_argument("--mode", default="all",
                         choices=["all", "bot", "search", "apply", "outreach", "test-tailor", "test-email",
-                                 "test-outreach", "refresh-sponsors"])
+                                 "test-outreach", "resume-check", "refresh-sponsors"])
     parser.add_argument("--dry-run", action="store_true",
                         help="search: don't save; apply: fill but don't submit/send; outreach: find + draft, don't send")
     parser.add_argument("--job", type=int, help="job id (apply / test-tailor)")

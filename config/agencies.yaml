@@ -1,0 +1,14 @@
+# Recruitment agencies that place IT/software candidates in the Gulf (UAE, Saudi Arabia, Qatar, GCC).
+# Cold outreach (when /coldemail is on) scans each agency's website for its CV/careers email and sends your
+# default resume once, with a note written for agencies. Add or remove entries freely; domains without a
+# published CV email are skipped automatically. Only list agencies you'd be happy to work with.
+agencies:
+  - {name: "Michael Page Middle East", domain: "michaelpage.ae", country: "AE"}
+  - {name: "Hays Middle East", domain: "hays.ae", country: "AE"}
+  - {name: "Robert Half UAE", domain: "roberthalf.ae", country: "AE"}
+  - {name: "Charterhouse Middle East", domain: "charterhouse.ae", country: "AE"}
+  - {name: "Cooper Fitch", domain: "cooperfitch.ae", country: "AE"}
+  - {name: "BAC Middle East", domain: "bacme.com", country: "AE"}
+  - {name: "Nadia Global", domain: "nadia-me.com", country: "AE"}
+  - {name: "Kershaw Leonard", domain: "kershawleonard.com", country: "AE"}
+  - {name: "TASC Outsourcing", domain: "tascoutsourcing.com", country: "AE"}
