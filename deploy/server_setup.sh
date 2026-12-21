@@ -38,7 +38,7 @@ warn() { printf '\033[1;33m!! %s\033[0m\n' "$*"; }
 [ "$(id -u)" -ne 0 ] || { echo "Run this as your normal user (e.g. ubuntu), not root. It uses sudo when needed."; exit 1; }
 command -v apt-get >/dev/null || { echo "This installer supports Ubuntu (apt). Create the server with an Ubuntu image."; exit 1; }
 [ -f "$SRC/main.py" ] || { echo "Run this from the unzipped Jobapplier folder (deploy/server_setup.sh)."; exit 1; }
-sudo -v
+sudo -n true || { echo "This needs password-free sudo (default on Oracle/cloud Ubuntu images)."; exit 1; }
 
 # ------------------------------------------------------------------ 1. RESET
 custom_units() {
