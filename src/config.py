@@ -149,6 +149,13 @@ class Education(BaseModel):
     institution: str
     year: str = ""
     location: str = ""
+    field: str = ""  # e.g. "Computer Science" (forms ask "Discipline" / "Field of study")
+    start_year: str = ""
+    end_month: str = ""  # e.g. "June" (forms ask "End date month")
+
+    def model_post_init(self, _ctx) -> None:
+        if not self.field and "," in self.degree:  # "Bachelor of Technology, Computer Science & Engineering"
+            self.field = self.degree.split(",", 1)[1].strip()
 
 
 class Project(BaseModel):

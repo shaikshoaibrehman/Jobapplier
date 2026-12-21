@@ -108,6 +108,10 @@ education:
     institution: "R.L. Jalappa Institute of Technology, Karnataka"
     year: "2023"
     location: "Karnataka, India"
+    # Asked by many forms ("Discipline", "Start date year", "End date month"). Fill these in.
+    field: "Computer Science & Engineering"
+    start_year: ""
+    end_month: ""
 
 certifications:
   - "AWS Certified AI Practitioner (AIF-C01) — Amazon Web Services (Sep 2026)"

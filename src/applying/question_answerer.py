@@ -56,6 +56,12 @@ def best_option(answer: str, options: list[str]) -> str | None:
     for o, low in opts:
         if low in a and len(low) > 2:
             return o
+    # "Bachelor of Technology, Computer Science" -> "Bachelor's Degree"; "Bangalore, India" -> "India"
+    words = [w for w in re.findall(r"[a-z]{4,}", a) if w not in {"with", "from", "and", "the"}]
+    for word in words:
+        hits = [o for o, low in opts if re.search(rf"\b{word}", low)]
+        if len(hits) == 1:
+            return hits[0]
     return None
 
 
@@ -65,6 +71,7 @@ class Answerer:
         self.prof, self.answers, self.llm, self.use_llm = prof, answers, llm, use_llm
         self.job_title, self.company = job_title, company
         role = prof.current_role
+        edu = prof.education[0] if prof.education else None
         country = prof.location.split(",")[-1].strip() if prof.location else ""
         stated = re.sub(r"\D.*", "", years_text) if years_text else ""
         self.years = str(max(int(stated or 0), prof.whole_years))
@@ -80,7 +87,16 @@ class Answerer:
                 (r"linkedin", prof.linkedin),
                 (r"github", prof.github),
                 (r"website|portfolio|personal (site|url)|^url$|other (link|url)", website),
-                (r"current (company|employer)|^company( name)?$|^employer$|^organi[sz]ation$|^org$", role.company if role else ""),
+                (r"current (company|employer)|(most )?recent (employer|company)|^company( name)?$|^employer$|"
+                 r"^organi[sz]ation$|^org$", role.company if role else ""),
+                (r"^(school|university|college|institution)\b|school name|name of (school|university|college)",
+                 edu.institution if edu else ""),
+                (r"^degree\b|degree (type|level|obtained)|highest (level of )?(education|qualification)",
+                 edu.degree if edu else ""),
+                (r"discipline|field of study|major\b|area of study|speciali[sz]ation", edu.field if edu else ""),
+                (r"(end|graduation|completion) (date )?year|year of graduation", edu.year if edu else ""),
+                (r"(end|graduation|completion) (date )?month|month of graduation", edu.end_month if edu else ""),
+                (r"start (date )?year", edu.start_year if edu else ""),
                 (r"current (job )?title|^title$|current (role|position)", role.title if role else ""),
                 (r"^country$|country of residence", country),
                 (r"^(current )?(city|location)\b|^address$|where are you (currently )?(based|located)", prof.location),

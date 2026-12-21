@@ -20,7 +20,11 @@ rules:
     answer: "Decline to self-identify"
   - patterns: ["previously (worked|employed)", "worked (for|at) .* before", "former employee"]
     answer: "No"
-  - patterns: ["background check", "willing to (undergo|travel)", "comfortable", "agree", "consent", "acknowledge", "18 years"]
+  - patterns: ["employment agreement", "post-employment restriction", "non-?compete", "restrictive covenant",
+               "non-?solicit", "conflict of interest", "related to (anyone|an employee)", "relatives? (who )?work"]
+    answer: "No"
+  - patterns: ["background check", "willing.*travel", "able to travel", "willing to (undergo|work)", "comfortable",
+               "agree", "consent", "acknowledge", "18 years", "over the age"]
     answer: "Yes"
   - patterns: ["english.*(proficien|level|fluent)"]
     answer: "Fluent"

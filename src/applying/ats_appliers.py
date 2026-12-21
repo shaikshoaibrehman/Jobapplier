@@ -187,6 +187,7 @@ async def apply_in_browser(ats: str, url: str, answerer: Answerer, resume: Path,
             context = await browser.new_context(user_agent=USER_AGENT, viewport={"width": 1366, "height": 900},
                                                 locale="en-US")
             page = await context.new_page()
+            page.set_default_timeout(10_000)  # default 30 s per failed action made one form take many minutes
             try:
                 return await applier.apply(page, url, answerer, resume, dry_run, shot)
             except Exception as exc:
