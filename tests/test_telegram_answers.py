@@ -121,3 +121,42 @@ def test_retry_skips_company_and_failed_form_limits_and_reuses_resume(memdb, pro
     orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, Notifier())
     assert asyncio.run(orch.process(job)) == "submitted"
     assert used == [old_resume.best_path]
+
+
+def _reply_ctx(notifier=None):
+    tasks, replies = [], []
+    ctx = SimpleNamespace(application=SimpleNamespace(bot_data={"agent": SimpleNamespace(notifier=notifier)},
+                                                      create_task=lambda coro: tasks.append(coro)))
+
+    class Msg:
+        def __init__(self, text, reply_to):
+            self.text, self.reply_to_message = text, SimpleNamespace(message_id=reply_to)
+
+        async def reply_text(self, text, **kw):
+            replies.append(text)
+
+    return ctx, tasks, replies, Msg
+
+
+def test_empty_reply_does_not_overwrite_answer(memdb):
+    from src.telegram_bot import handlers
+
+    remember_answer("Country*", "India")
+    job = db.Job.create(source="x", fingerprint="e", url="e", title="T", company="A", status="manual_pending")
+    db.AskedQuestion.create(message_id=500, job_id=job.id, question="Country*")
+    ctx, tasks, replies, Msg = _reply_ctx()
+    asyncio.run(handlers.on_reply(SimpleNamespace(effective_message=Msg("   ", 500)), ctx))
+    assert "empty" in replies[-1] and db.LearnedAnswer.get().answer == "India"
+    assert not db.AskedQuestion.get(message_id=500).answered and not tasks
+
+
+def test_no_retry_when_you_already_applied_or_rejected(memdb):
+    from src.telegram_bot import handlers
+
+    for i, status in enumerate(("manual_done", "ignored")):
+        job = db.Job.create(source="x", fingerprint=f"t{i}", url=f"t{i}", title="T", company="A", status=status)
+        db.AskedQuestion.create(message_id=600 + i, job_id=job.id, question="Degree*")
+        ctx, tasks, replies, Msg = _reply_ctx()
+        asyncio.run(handlers.on_reply(SimpleNamespace(effective_message=Msg("Bachelor's", 600 + i)), ctx))
+        assert "No retry" in replies[-1] and not tasks
+        assert db.Job.get_by_id(job.id).status == status  # untouched, no duplicate application

@@ -210,7 +210,7 @@ async def resumecheck(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def on_reply(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     """Your reply to a form question: remember the answer; retry the application when all are answered."""
-    from src.applying.orchestrator import RETRY_REASON
+    from src.applying.orchestrator import RETRY_REASON, TERMINAL_STATUSES
     from src.applying.question_answerer import remember_answer
 
     msg = update.effective_message
@@ -219,6 +219,9 @@ async def on_reply(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await _reply(update, "That message isn't a form question. Reply to a ❓ question message.")
         return
     answer = (msg.text or "").strip()
+    if not answer:  # never overwrite a good remembered answer with an empty one
+        await _reply(update, "Please type your answer (the message was empty).")
+        return
     remember_answer(asked.question, answer)
     asked.answered = True
     asked.save()
@@ -228,9 +231,13 @@ async def on_reply(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if left:
         await _reply(update, f"{note}\n\n{left} more question(s) for #{asked.job_id}.")
         return
-    await _reply(update, f"{note}\n\n🔁 All answered. Retrying #{asked.job_id} now…")
     job = db.Job.get_or_none(db.Job.id == asked.job_id)
-    if job and job.status not in ("applied", "email_sent"):
+    if not job or job.status in TERMINAL_STATUSES:  # e.g. you already applied yourself or rejected it
+        status = job.status.replace("_", " ") if job else "gone"
+        await _reply(update, f"{note}\n\nNo retry: #{asked.job_id} is already {escape(status)}.")
+        return
+    await _reply(update, f"{note}\n\n🔁 All answered. Retrying #{asked.job_id} now…")
+    if job:
         job.set_status("queued", RETRY_REASON)
         agent = _agent(ctx)
 
