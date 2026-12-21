@@ -42,8 +42,11 @@ class BaseLLM:
 
 
 def _strip_fences(text: str) -> str:
-    """Models without a JSON mode often wrap JSON in ```json fences."""
+    """Models without a JSON mode often wrap JSON in ```json fences; reasoning models (Qwen3, DeepSeek) may put a
+    <think>...</think> section before the answer."""
     text = (text or "").strip()
+    if "</think>" in text:
+        text = text.rsplit("</think>", 1)[1].strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[1] if "\n" in text else ""
         text = text.rsplit("```", 1)[0]

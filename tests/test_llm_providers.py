@@ -192,3 +192,10 @@ def test_gmail_login_hangup_is_reported_as_credentials_problem(monkeypatch):
         email_apply._send(s, "me@gmail.com", "s", "b", None)
     with pytest.raises(smtplib.SMTPAuthenticationError, match="empty"):
         email_apply._send(Secrets(gmail_address="me@gmail.com", gmail_app_password=""), "x@y.com", "s", "b", None)
+
+
+def test_reasoning_model_think_block_is_stripped(monkeypatch):
+    reply = '<think>The user wants JSON {not this}</think>\n{"ok": true}'
+    _patch_transport(monkeypatch, lambda r: httpx.Response(200, json={"choices": [{"message": {"content": reply}}]}))
+    client = providers.OpenAICompatClient(providers.GROQ_URL, "k", ["qwen/qwen3.8-27b"])
+    assert asyncio.run(client.json("s", "p")) == {"ok": True}

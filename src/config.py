@@ -43,8 +43,8 @@ class Secrets(BaseSettings):
     gemini_models: str = "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemma-4-31b-it"
     gemini_screen_models: str = "gemma-4-31b-it,gemini-3.1-flash-lite,gemini-3.5-flash-lite"
     groq_api_key: str = ""
-    groq_models: str = "llama-3.3-70b-versatile,llama-3.1-8b-instant"
-    groq_screen_models: str = "llama-3.1-8b-instant,llama-3.3-70b-versatile"
+    groq_models: str = "openai/gpt-oss-120b,qwen/qwen3.8-27b"
+    groq_screen_models: str = "openai/gpt-oss-20b,qwen/qwen3.8-27b"
 
 
 class SearchCfg(BaseModel):
