@@ -5,7 +5,7 @@ from html import escape
 
 from telegram import Update
 from telegram.constants import ParseMode
-from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, filters
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 from src import db
 from src.agent import Agent
@@ -23,6 +23,8 @@ HELP = """<b>Job Applier Agent</b>
 /reject &lt;id&gt; – ignore a job
 /cv &lt;id&gt; – resend the tailored resume for a job
 /referral &lt;id&gt; – who to ask at that company + a ready referral note
+Reply to a ❓ form question to answer it – the application is retried automatically
+/answers – form answers you've given (reused on future forms); /forget &lt;n&gt; to delete one
 /resumecheck – check your resume for weak spots (numbers, wording, length)
 /search – run a search now
 /apply – run an apply cycle now
@@ -191,6 +193,56 @@ async def resumecheck(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             await agent.notifier.text("No rewrite suggestions (Ollama not running, or bullets already strong).")
 
     ctx.application.create_task(_guarded(agent, "Resume check", rewrites()))
+
+
+async def on_reply(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Your reply to a form question: remember the answer; retry the application when all are answered."""
+    from src.applying.orchestrator import RETRY_REASON
+    from src.applying.question_answerer import remember_answer
+
+    msg = update.effective_message
+    asked = db.AskedQuestion.get_or_none(db.AskedQuestion.message_id == msg.reply_to_message.message_id)
+    if not asked:
+        await _reply(update, "That message isn't a form question. Reply to a ❓ question message.")
+        return
+    answer = (msg.text or "").strip()
+    remember_answer(asked.question, answer)
+    asked.answered = True
+    asked.save()
+    left = db.AskedQuestion.select().where(db.AskedQuestion.job_id == asked.job_id,
+                                           db.AskedQuestion.answered == False).count()  # noqa: E712
+    note = f"✅ Saved (also used on future forms):\n<b>{escape(asked.question)}</b> → {escape(answer)}"
+    if left:
+        await _reply(update, f"{note}\n\n{left} more question(s) for #{asked.job_id}.")
+        return
+    await _reply(update, f"{note}\n\n🔁 All answered. Retrying #{asked.job_id} now…")
+    job = db.Job.get_or_none(db.Job.id == asked.job_id)
+    if job and job.status not in ("applied", "email_sent"):
+        job.set_status("queued", RETRY_REASON)
+        agent = _agent(ctx)
+
+        async def retry():
+            outcomes = await agent.apply_cycle(force=True, job_ids=[job.id])
+            if not outcomes:
+                await agent.notifier.text(f"#{job.id} is queued and will be retried in the next apply cycle "
+                                          f"(another apply batch is running).")
+            else:
+                await agent.notifier.text("🔁 Retry result: " + escape(outcomes[0]))
+
+        ctx.application.create_task(_guarded(agent, "Retry", retry()))
+
+
+async def answers_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    rows = db.LearnedAnswer.select().order_by(db.LearnedAnswer.created_at.desc()).limit(40)
+    lines = [f"{r.id}. {escape(r.label or r.question)} → <b>{escape(r.answer)}</b>" for r in rows]
+    await _reply(update, "🧠 <b>Remembered form answers</b> (/forget &lt;number&gt; to delete)\n\n"
+                 + ("\n".join(lines) or "None yet. Answer ❓ questions by replying to them."))
+
+
+async def forget_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    n = _arg_int(ctx)
+    deleted = db.LearnedAnswer.delete().where(db.LearnedAnswer.id == n).execute() if n else 0
+    await _reply(update, f"🗑 Forgot answer {n}." if deleted else "Usage: /forget &lt;number from /answers&gt;")
 
 
 async def referral_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -366,8 +418,9 @@ def register(app: Application, chat_id: str) -> None:
         "pending": pending, "approve": approve, "reject": reject, "cv": cv, "search": search_now, "apply": apply_now,
         "pause": pause, "resume": resume, "digest": digest, "stats": stats, "settings": settings,
         "outreach": outreach, "optout": optout, "coldemail": coldemail, "applyemail": applyemail,
-        "referral": referral_cmd, "resumecheck": resumecheck,
+        "referral": referral_cmd, "resumecheck": resumecheck, "answers": answers_cmd, "forget": forget_cmd,
     }
     for name, handler in commands.items():
         app.add_handler(CommandHandler(name, handler, filters=only_me))
     app.add_handler(CallbackQueryHandler(on_button))
+    app.add_handler(MessageHandler(only_me & filters.REPLY & filters.TEXT & ~filters.COMMAND, on_reply))

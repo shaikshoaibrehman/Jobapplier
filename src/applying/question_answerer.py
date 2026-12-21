@@ -44,6 +44,28 @@ def _clean_label(label: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[*✱]", "", label)).strip()
 
 
+def norm_question(label: str) -> str:
+    """Key for remembered answers. 80 chars matches how unanswered questions are reported."""
+    return _clean_label(label).lower().rstrip("?:. ")[:80]
+
+
+def remember_answer(label: str, answer: str) -> None:
+    from src import db
+
+    db.LearnedAnswer.insert(question=norm_question(label), label=_clean_label(label), answer=answer.strip()) \
+        .on_conflict(conflict_target=[db.LearnedAnswer.question],
+                     update={db.LearnedAnswer.answer: answer.strip()}).execute()
+
+
+def _load_learned() -> dict[str, str]:
+    try:
+        from src import db
+
+        return {r.question: r.answer for r in db.LearnedAnswer.select()}
+    except Exception:  # database not initialised (unit tests) -> nothing learned yet
+        return {}
+
+
 def best_option(answer: str, options: list[str]) -> str | None:
     if not options:
         return answer
@@ -76,6 +98,7 @@ class Answerer:
                  job_title: str = "", company: str = "", years_text: str = ""):
         self.prof, self.answers, self.llm, self.use_llm = prof, answers, llm, use_llm
         self.job_title, self.company = job_title, company
+        self.learned = _load_learned()
         role = prof.current_role
         edu = prof.education[0] if prof.education else None
         country = prof.location.split(",")[-1].strip() if prof.location else ""
@@ -127,6 +150,10 @@ class Answerer:
 
     async def answer(self, label: str, kind: str, options: list[str] | None = None, required: bool = False) -> str | None:
         options = options or []
+        if (mine := self.learned_answer(label)) is not None:  # your own answer from Telegram wins
+            chosen = best_option(mine, options) if options else mine
+            if chosen:
+                return chosen
         if not options and kind in ("text", "long text") and self.prof.visa_note and _WORK_AUTH.search(label):
             return self.prof.visa_note
         if language := _language_question(label):
@@ -139,6 +166,17 @@ class Answerer:
         if not required or not self.use_llm or not self.llm:
             return None
         return await self._llm_answer(label, kind, options)
+
+    def learned_answer(self, label: str) -> str | None:
+        key = norm_question(label)
+        if not key:
+            return None
+        if key in self.learned:
+            return self.learned[key]
+        for question, answer in self.learned.items():  # labels reported truncated / slightly longer
+            if len(question) >= 15 and (key.startswith(question) or question.startswith(key)):
+                return answer
+        return None
 
     def language_answer(self, language: str, options: list[str]) -> str | None:
         """Proficiency questions ("English (ENG)", "Spanish proficiency"): use profile.languages, e.g.

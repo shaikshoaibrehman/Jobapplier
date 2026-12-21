@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from html import escape
 from pathlib import Path
 
-from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import Bot, ForceReply, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 
@@ -167,6 +167,26 @@ class Notifier:
         else:
             await self.text(caption, manual_keyboard(job.id))
         await self.photo(screenshot, f"Screenshot for #{job.id} ({escape(reason[:200])})")
+
+    async def ask_questions(self, job: db.Job, questions: list[str]) -> None:
+        """One message per unanswered form question. Replying to it saves the answer (remembered for all future
+        forms); when every question is answered the application is retried automatically."""
+        if not self.enabled:
+            return
+        await self.text(f"✍️ <b>#{job.id} {escape(job.company)}</b>: the form needs {len(questions)} answer(s) "
+                        f"from you. <b>Reply</b> to each question below (swipe left on it). I'll remember your "
+                        f"answers for future forms and retry this application once all are answered.")
+        for i, question in enumerate(questions, 1):
+            try:
+                msg = await self.bot.send_message(
+                    self.chat_id, f"❓ #{job.id} ({i}/{len(questions)}): <b>{escape(question)}</b>",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=ForceReply(input_field_placeholder=f"Answer for #{job.id}"[:64]))
+            except TelegramError as exc:
+                log.warning("Could not send question for #%s: %s", job.id, exc)
+                continue
+            db.AskedQuestion.insert(message_id=msg.message_id, job_id=job.id, question=question) \
+                .on_conflict_ignore().execute()
 
     async def outreach_sent(self, contact: db.OutreachContact, followup: bool = False) -> None:
         head = "🔁 COLD EMAIL FOLLOW-UP" if followup else "📨 COLD EMAIL SENT"

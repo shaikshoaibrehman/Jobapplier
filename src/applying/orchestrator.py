@@ -23,6 +23,15 @@ from src.telegram_bot.notifier import Notifier
 log = logging.getLogger(__name__)
 
 TERMINAL_STATUSES = ["applied", "email_sent", "manual_done", "ignored"]
+RETRY_REASON = "retry: answers given in Telegram"
+
+
+def missing_questions(error: str | None) -> list[str]:
+    """'unanswered required fields: Country*; Degree*' -> ['Country*', 'Degree*']."""
+    for prefix in ("unanswered required fields: ", "validation errors: "):
+        if error and error.startswith(prefix):
+            return list(dict.fromkeys(q.strip() for q in error[len(prefix):].split(";") if q.strip()))[:8]
+    return []
 HANDLED_STATUSES = ["applied", "email_sent", "manual_pending", "manual_done", "ignored"]
 
 
@@ -91,11 +100,14 @@ class ApplyOrchestrator:
         for job in jobs:
             # The daily cap limits automatic submissions only; manual handoffs (resume + link) keep flowing.
             capped = not dry_run and self._daily_cap_left() <= 0
-            outcomes.append(f"#{job.id} {job.company}: {await self.process(job, dry_run, capped)}")
+            result = await self.process(job, dry_run, capped, retry=bool(job_ids))
+            outcomes.append(f"#{job.id} {job.company}: {result}")
         return outcomes
 
-    async def process(self, job: db.Job, dry_run: bool = False, capped: bool = False) -> str:
-        if not dry_run and (why := self._company_capped(job.company)):
+    async def process(self, job: db.Job, dry_run: bool = False, capped: bool = False, retry: bool = False) -> str:
+        # A retry you asked for (answers given in Telegram) skips the company and failed-form limits.
+        retry = retry or (job.status_reason or "").startswith(RETRY_REASON)
+        if not dry_run and not retry and (why := self._company_capped(job.company)):
             job.set_status("ignored", f"company limit: {why}")
             return "skipped (company limit)"
         if done := self._already_handled(job):
@@ -111,11 +123,13 @@ class ApplyOrchestrator:
             if capped and resolution.method in ("ats", "email"):
                 job.set_status("deferred", f"daily auto-apply cap ({self.cfg.apply.max_per_day}) reached, retry tomorrow")
                 return "deferred (daily cap)"
-            resume = await prepare_resume(job, self.tailor, self.cfg.tailoring.generate_pdf)
-            if job.relevance < self.cfg.apply.min_relevance_to_auto_apply:
+            previous = (db.ResumeVersion.select().where(db.ResumeVersion.job == job)
+                        .order_by(db.ResumeVersion.created_at.desc()).first()) if retry else None
+            resume = previous or await prepare_resume(job, self.tailor, self.cfg.tailoring.generate_pdf)
+            if job.relevance < self.cfg.apply.min_relevance_to_auto_apply and not retry:
                 return await self._manual(job, resume, f"match {job.relevance:.0%} below auto-apply threshold", resolution.url, dry_run=dry_run)
             if resolution.method == "ats" and resolution.ats in self.cfg.apply.ats_enabled:
-                if self._form_keeps_failing(job.company):
+                if not retry and self._form_keeps_failing(job.company):
                     return await self._manual(job, resume, f"{resolution.ats} form at {job.company} failed "
                                               f"repeatedly; skipped the browser to save time", resolution.url,
                                               dry_run=dry_run)
@@ -182,7 +196,8 @@ class ApplyOrchestrator:
             return result.status
         db.Application.create(job=job, resume=resume, method="ats", status="failed", company=job.company,
                               error=result.error, screenshot_path=result.screenshot)
-        return await self._manual(job, resume, f"{res.ats} auto-apply failed: {result.error}", res.url, result.screenshot, dry_run=dry_run)
+        return await self._manual(job, resume, f"{res.ats} auto-apply failed: {result.error}", res.url,
+                                  result.screenshot, dry_run=dry_run, questions=missing_questions(result.error))
 
     async def _apply_email(self, job: db.Job, resume: db.ResumeVersion, res: Resolution, dry_run: bool) -> str:
         if not dry_run:
@@ -217,7 +232,7 @@ class ApplyOrchestrator:
         return "email_sent"
 
     async def _manual(self, job: db.Job, resume: db.ResumeVersion | None, reason: str, url: str | None,
-                      screenshot: str | None = None, *, dry_run: bool) -> str:
+                      screenshot: str | None = None, *, dry_run: bool, questions: list[str] | None = None) -> str:
         if dry_run:
             job.set_status("queued", f"dry run: would hand off ({reason})")
             log.info("[dry-run] #%s would go to manual: %s | resume=%s", job.id, reason, resume and resume.best_path)
@@ -226,4 +241,6 @@ class ApplyOrchestrator:
                               error=reason, screenshot_path=screenshot)
         job.set_status("manual_pending", reason)
         await self.notifier.manual(job, resume, reason, url, screenshot)
+        if questions:  # you can answer these in Telegram; the application is then retried automatically
+            await self.notifier.ask_questions(job, questions)
         return f"manual ({reason})"

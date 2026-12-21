@@ -326,7 +326,7 @@ def test_batch_takes_one_job_per_company_and_caps_company(memdb, prof, answers, 
     db.Job.create(source="lever", fingerprint="w", url="w", title="Dev", company="Wise", relevance=0.5)
     seen = []
 
-    async def fake_process(self, job, dry_run=False, capped=False):
+    async def fake_process(self, job, dry_run=False, capped=False, **kw):
         seen.append(job.company)
         return "ok"
 

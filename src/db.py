@@ -163,7 +163,25 @@ class OutreachContact(Base):
     found_at = DateTimeField(default=utcnow)
 
 
-MODELS = [Job, ResumeVersion, Application, SearchRun, AtsCompany, Setting, OutreachDomain, OutreachContact]
+class LearnedAnswer(Base):
+    """Answers you gave in Telegram to form questions; reused automatically on every future form."""
+    question = CharField(unique=True)  # normalised question text
+    label = TextField(default="")  # question as it appeared
+    answer = TextField()
+    created_at = DateTimeField(default=utcnow)
+
+
+class AskedQuestion(Base):
+    """A form question sent to you on Telegram, waiting for your reply."""
+    message_id = IntegerField(unique=True)
+    job_id = IntegerField(index=True)
+    question = TextField()
+    answered = BooleanField(default=False)
+    created_at = DateTimeField(default=utcnow)
+
+
+MODELS = [Job, ResumeVersion, Application, SearchRun, AtsCompany, Setting, OutreachDomain, OutreachContact,
+          LearnedAnswer, AskedQuestion]
 
 
 def init_db(path: Path) -> None:
