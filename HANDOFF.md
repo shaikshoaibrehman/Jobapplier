@@ -47,9 +47,11 @@ no network needed; browser tests need `playwright install chromium`).
 
 ## Server (Ubuntu 22.04/24.04, works on 1 GB RAM)
 ```
-scp Jobapplier.zip ubuntu@SERVER:~
-ssh -t ubuntu@SERVER "unzip -o Jobapplier.zip -d ~/src && bash ~/src/Jobapplier/deploy/server_setup.sh"
+git clone git@github.com:shaikshoaibrehman/Jobapplier.git ~/src/Jobapplier   # on the server (deploy key)
+bash ~/src/Jobapplier/deploy/server_setup.sh                                  # first time: reset + install
+bash ~/src/Jobapplier/deploy/update.sh                                        # later: git pull + restart
 ```
+`deploy/update.sh` = `git pull --ff-only` + `server_setup.sh --update` (no reset, no questions).
 `deploy/server_setup.sh` (asks to type RESET; `--yes` skips questions, `--fresh` also wipes job history):
 backs up and removes user/root crontabs, custom /etc/cron.d files, non-package systemd units (keeps
 snap/cloud/oracle/ssh/system units), Docker containers, tmux/screen, leftover python/node/java processes, old

@@ -31,8 +31,9 @@ console.groq.com); on a laptop keep `LLM_PROVIDERS=ollama`. One command resets t
 services, processes, all backed up first) and installs everything as a service that starts on boot:
 
 ```
-scp Jobapplier.zip ubuntu@SERVER:~
-ssh -t ubuntu@SERVER "unzip -o Jobapplier.zip -d ~/src && bash ~/src/Jobapplier/deploy/server_setup.sh"
+git clone git@github.com:shaikshoaibrehman/Jobapplier.git ~/src/Jobapplier   # on the server (deploy key)
+bash ~/src/Jobapplier/deploy/server_setup.sh                                  # first time: reset + install
+bash ~/src/Jobapplier/deploy/update.sh                                        # later: git pull + restart
 ```
 Then `cd ~/jobapplier && .venv/bin/python main.py --mode test-llm` to check your AI keys. See `HANDOFF.md`.
 

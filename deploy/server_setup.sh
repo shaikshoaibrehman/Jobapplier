@@ -4,6 +4,7 @@
 #   bash deploy/server_setup.sh            # asks you to type RESET before wiping anything
 #   bash deploy/server_setup.sh --yes      # no questions (keeps an existing .env / profile)
 #   bash deploy/server_setup.sh --fresh    # also wipes the agent's previous job history (~/.jobapplier)
+#   bash deploy/update.sh                  # later: git pull + reinstall + restart (no reset)
 #
 # 1. RESET (everything is backed up to ~/server-reset-backup-<time>/ first):
 #    your crontab and root's, custom /etc/cron.d files, custom systemd services/timers (not from packages,
@@ -14,11 +15,12 @@
 #    restarts on crash. Re-run the same command any time to update to a new zip.
 set -euo pipefail
 
-YES=0; FRESH=0
+YES=0; FRESH=0; UPDATE=0
 for arg in "$@"; do
   case "$arg" in
     --yes|-y) YES=1 ;;
     --fresh) FRESH=1 ;;
+    --update) UPDATE=1; YES=1 ;;  # used by deploy/update.sh: no reset, no questions
     *) echo "Unknown option: $arg"; exit 2 ;;
   esac
 done
@@ -56,6 +58,8 @@ custom_cron() {
   done
 }
 
+mkdir -p "$BACKUP"
+if [ "$UPDATE" -eq 0 ]; then
 say "Server reset - this will remove:"
 echo "  * crontab of $ME:    $( (crontab -l 2>/dev/null || true) | grep -cv '^\s*#\|^\s*$' || true) job(s)"
 echo "  * crontab of root:   $( (sudo crontab -l 2>/dev/null || true) | grep -cv '^\s*#\|^\s*$' || true) job(s)"
@@ -71,7 +75,6 @@ if [ "$YES" -ne 1 ]; then
   [ "$answer" = "RESET" ] || { echo "Cancelled. Nothing was changed."; exit 1; }
 fi
 
-mkdir -p "$BACKUP"
 if crontab -l >"$BACKUP/crontab-$ME.txt" 2>/dev/null; then crontab -r || true; echo "removed crontab of $ME"; fi
 if sudo crontab -l >"$BACKUP/crontab-root.txt" 2>/dev/null; then sudo crontab -r || true; echo "removed crontab of root"; fi
 for f in $(custom_cron); do sudo cp "$f" "$BACKUP/" && sudo rm -f "$f" && echo "removed $f"; done
@@ -94,6 +97,8 @@ if [ -d "$APP" ] && [ "$APP" != "$SRC" ]; then
   rm -rf "$APP" && echo "removed old install $APP"
 fi
 if [ "$FRESH" -eq 1 ] && [ -d "$HOME/.jobapplier" ]; then mv "$HOME/.jobapplier" "$BACKUP/jobapplier-data" && echo "moved job history to backup"; fi
+
+fi
 
 # ------------------------------------------------------------------ 2. SETUP
 say "Installing system packages"
