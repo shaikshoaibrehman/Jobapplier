@@ -204,6 +204,15 @@ async def _click(loc) -> None:
         await loc.click(force=True, timeout=ACTION_TIMEOUT_MS)
 
 
+async def _clear(page: Page, loc) -> None:
+    """Empty a combobox's search text before typing, so we never filter on "ReactPython"."""
+    try:
+        await loc.fill("", timeout=ACTION_TIMEOUT_MS)
+    except Exception:  # some widgets refuse fill(); clear the focused input by keyboard instead
+        await page.keyboard.press("Control+A")
+        await page.keyboard.press("Backspace")
+
+
 async def _visible_texts(page: Page, selector: str) -> list[str]:
     return await page.locator(selector).evaluate_all(
         "els => els.filter(e => e.offsetParent !== null || e.getClientRects().length)"
@@ -230,6 +239,7 @@ async def _fill_combobox(page: Page, loc, question: str, answerer: Answerer, req
         if not answer:
             await page.keyboard.press("Escape")
             return None
+        await _clear(page, loc)
         await page.keyboard.type(answer.split(",")[0][:40], delay=40)
         await page.wait_for_timeout(1200)
         texts = [t for t in await _visible_texts(page, _OPTIONS) if t]
@@ -243,6 +253,7 @@ async def _fill_combobox(page: Page, loc, question: str, answerer: Answerer, req
             await page.keyboard.press("Escape")
             return None
     if not await _click_option(page, _OPTIONS, choice):
+        await _clear(page, loc)
         await page.keyboard.type(choice[:40], delay=30)  # long/virtualised list: filter, then pick
         await page.wait_for_timeout(800)
         filtered = [t for t in await _visible_texts(page, _OPTIONS) if t]

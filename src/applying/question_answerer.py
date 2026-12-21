@@ -34,6 +34,12 @@ def _language_question(label: str) -> str | None:
     return None
 
 
+def _year(value: str) -> str:
+    """'2019-06', 'June 2019', '2019' -> '2019' (year fields and dropdowns expect just the year)."""
+    m = re.search(r"\b(19|20)\d{2}\b", value or "")
+    return m.group(0) if m else ""
+
+
 def _clean_label(label: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[*✱]", "", label)).strip()
 
@@ -94,9 +100,9 @@ class Answerer:
                 (r"^degree\b|degree (type|level|obtained)|highest (level of )?(education|qualification)",
                  edu.degree if edu else ""),
                 (r"discipline|field of study|major\b|area of study|speciali[sz]ation", edu.field if edu else ""),
-                (r"(end|graduation|completion) (date )?year|year of graduation", edu.year if edu else ""),
+                (r"(end|graduation|completion) (date )?year|year of graduation", _year(edu.year) if edu else ""),
                 (r"(end|graduation|completion) (date )?month|month of graduation", edu.end_month if edu else ""),
-                (r"start (date )?year", edu.start_year if edu else ""),
+                (r"start (date )?year", _year(edu.start_year) if edu else ""),
                 (r"current (job )?title|^title$|current (role|position)", role.title if role else ""),
                 (r"^country$|country of residence", country),
                 (r"^(current )?(city|location)\b|^address$|where are you (currently )?(based|located)", prof.location),

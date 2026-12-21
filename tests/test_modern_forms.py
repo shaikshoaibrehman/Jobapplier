@@ -124,3 +124,53 @@ def test_education_and_employer_answers(prof, answers):
     assert degree == "Bachelor's Degree"
     assert asyncio.run(a.answer("Country*", "single choice", ["Germany", "India"])) == "India"
     assert a.static("Are you subject to any employment agreements and/or post-employment restrictions?") == "No"
+
+
+def test_year_fields_get_only_the_year(prof, answers):
+    from src.config import Education
+
+    prof.education = [Education(degree="B.Tech, CS", institution="X", year="May 2023", start_year="2019-06")]
+    a = Answerer(prof, answers, None, False)
+    assert a.static("Start date year*") == "2019"
+    assert a.static("End date year") == "2023"
+
+
+COMBO_WITH_OLD_TEXT = r"""<html><body><form>
+<label for="sk">Primary skill*</label>
+<input id="sk" role="combobox" aria-required="true" value="React">
+<div id="menu" role="listbox"></div></form>
+<script>
+  const all = ['Go', 'Java', 'Python', 'React', 'Rust'];
+  const sk = document.getElementById('sk'), menu = document.getElementById('menu');
+  const render = () => {
+    menu.innerHTML = all.filter(o => o.toLowerCase().includes(sk.value.toLowerCase()))
+      .map(o => `<div role="option" style="display:none">${o}</div>`).join('');  // options hidden until filtered
+    if (sk.value) menu.querySelectorAll('[role=option]').forEach(o => o.style.display = 'block');
+  };
+  sk.addEventListener('input', render);
+</script></body></html>"""
+
+
+def test_combobox_search_text_is_cleared_before_typing(prof, answers, tmp_path):
+    playwright = pytest.importorskip("playwright.async_api")
+    from src.applying.form_filler import _fill_combobox
+
+    page_file = tmp_path / "combo.html"
+    page_file.write_text(COMBO_WITH_OLD_TEXT, encoding="utf-8")
+    typed = {}
+
+    class PythonAnswerer:
+        async def answer(self, question, kind, options, required=False):
+            return "Python"
+
+    async def run():
+        async with playwright.async_playwright() as pw:
+            browser = await pw.chromium.launch()
+            page = await browser.new_page()
+            await page.goto(page_file.as_uri())
+            await _fill_combobox(page, page.locator("#sk"), "Primary skill", PythonAnswerer(), True)
+            typed["value"] = await page.locator("#sk").input_value()
+            await browser.close()
+
+    asyncio.run(run())
+    assert typed["value"] == "Python"  # not "ReactPython"

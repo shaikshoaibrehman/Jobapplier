@@ -75,7 +75,7 @@ skills:
 
 experience:
   - company: "Deloitte USI"
-    title: "Python Backend Engineer | GenAI"
+    title: "Python Backend Engineer"
     location: "Bangalore, India"
     start: "2026-01"
     end: "present"
@@ -110,7 +110,7 @@ education:
     location: "Karnataka, India"
     # Asked by many forms ("Discipline", "Start date year", "End date month"). Fill these in.
     field: "Computer Science & Engineering"
-    start_year: "2019-06"
+    start_year: "2019"
     end_month: "May"
 
 certifications:
