@@ -26,6 +26,18 @@ def answers() -> Answers:
     return Answers.model_validate(load_yaml("answers.yaml"))
 
 
+@pytest.fixture(autouse=True)
+def no_real_portal_lookup(monkeypatch, request):
+    """Apply tests must not search real company portals; tests of the lookup itself opt out."""
+    if "real_lookup" in request.keywords:
+        return
+
+    async def nothing(self, client, company, title, country):
+        return None
+
+    monkeypatch.setattr("src.applying.direct_lookup.DirectLookup.find", nothing)
+
+
 @pytest.fixture
 def memdb(tmp_path):
     db.init_db(tmp_path / "test.db")

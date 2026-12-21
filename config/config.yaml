@@ -87,6 +87,12 @@ apply:
   # After this many failed form attempts at a company in 7 days, its jobs go straight to you (no browser),
   # so the agent doesn't waste minutes per job on a form it can't complete.
   skip_form_after_failures: 2
+  # Before sending you a LinkedIn/Indeed/Glassdoor job, look for the SAME job (same title, same country) on the
+  # company's own careers portal (Greenhouse/Lever/Ashby/SmartRecruiters/Workable) and apply there instead.
+  direct_lookup: true
+  # Also use a web search to find that job's page when the company's board name isn't obvious.
+  direct_lookup_web_search: true
+  direct_lookup_web_per_cycle: 10
   email_max_per_day: 20
   email_max_per_domain_per_day: 3
   # Jobs processed per apply cycle. Each needs ~1-4 min of local LLM time (resume tailoring), so the LLM, not

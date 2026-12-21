@@ -78,6 +78,9 @@ class ApplyCfg(BaseModel):
     max_per_company_30d: int = 2
     max_jobs_per_company_30d: int = 3
     skip_form_after_failures: int = 2
+    direct_lookup: bool = True
+    direct_lookup_web_search: bool = True
+    direct_lookup_web_per_cycle: int = 10
     email_max_per_day: int = 20
     email_max_per_domain_per_day: int = 3
     batch_size: int = 5

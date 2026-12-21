@@ -5,12 +5,16 @@ import json
 import logging
 from pathlib import Path
 
+import httpx
+
 from src import db
 from src.applying import email_apply
-from src.ats import AUTO_ATS
 from src.applying.ats_appliers import ApplyResult, apply_in_browser
+from src.applying.direct_lookup import DirectLookup
 from src.applying.question_answerer import Answerer
-from src.applying.resolver import Resolution, resolve
+from src.applying.resolver import Resolution, _ats_resolution, resolve
+from src.ats import AUTO_ATS
+from src.utils import USER_AGENT
 from src.config import SCREENSHOT_DIR, AppConfig, Answers, Profile, Secrets
 from src.llm.ollama_client import OllamaClient
 from src.tailoring.tailor import ResumeTailor, prepare_resume
@@ -28,6 +32,7 @@ class ApplyOrchestrator:
         self.cfg, self.prof, self.answers, self.secrets = cfg, prof, answers, secrets
         self.llm, self.notifier = llm, notifier
         self.tailor = ResumeTailor(llm, prof, cfg.tailoring)
+        self._lookup: DirectLookup | None = None
 
     def _daily_cap_left(self) -> int:
         return self.cfg.apply.max_per_day - db.count_applications_since(db.day_start())
@@ -64,6 +69,7 @@ class ApplyOrchestrator:
     async def run_cycle(self, dry_run: bool = False, job_ids: list[int] | None = None) -> list[str]:
         if not self.cfg.apply.enabled and not job_ids:
             return []
+        self._lookup = None  # fresh board cache and web-search budget each cycle
         db.Job.update(status="queued", updated_at=db.utcnow()).where(
             db.Job.status == "deferred", db.Job.updated_at < db.day_start()).execute()
         query = db.Job.select().where(db.Job.status == "queued")
@@ -99,6 +105,8 @@ class ApplyOrchestrator:
         resume = None
         try:
             resolution = await resolve(job)
+            if resolution.method == "manual" and self.cfg.apply.direct_lookup:
+                resolution = await self._find_on_company_portal(job, resolution)
             job.save()
             if capped and resolution.method in ("ats", "email"):
                 job.set_status("deferred", f"daily auto-apply cap ({self.cfg.apply.max_per_day}) reached, retry tomorrow")
@@ -127,6 +135,30 @@ class ApplyOrchestrator:
             await self.notifier.alert(f"Job #{job.id} ({job.title} @ {job.company}) failed before resume was ready: {exc}")
             return "failed"
 
+    async def _find_on_company_portal(self, job: db.Job, resolution: Resolution) -> Resolution:
+        """LinkedIn/Indeed/Glassdoor job -> same job on the company's own portal -> apply there instead."""
+        if not job.company or job.company == "Unknown":
+            return resolution
+        if self._lookup is None:
+            a = self.cfg.apply
+            self._lookup = DirectLookup(a.direct_lookup_web_search, a.direct_lookup_web_per_cycle)
+        try:
+            async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20,
+                                         follow_redirects=True) as client:
+                ref = await self._lookup.find(client, job.company, job.title, job.country_code)
+        except Exception as exc:
+            log.info("Company-portal lookup failed for #%s: %s", job.id, exc)
+            return resolution
+        if not ref:
+            return resolution
+        log.info("#%s %s @ %s from %s found on the company's %s portal", job.id, job.title, job.company,
+                 job.source, ref.ats)
+        job.ats_type, job.ats_token, job.ats_job_id = ref
+        found = _ats_resolution(ref.ats, ref.token, ref.job_id)
+        job.apply_url = found.url
+        found.reason = f"found on company portal ({ref.ats}) from {job.source}"
+        return found
+
     def _answerer(self, job: db.Job, resume: db.ResumeVersion) -> Answerer:
         adj = json.loads(resume.experience_adjustment or "{}")
         return Answerer(self.prof, self.answers, self.llm, self.cfg.apply.llm_free_text_answers, job.title,
@@ -142,8 +174,11 @@ class ApplyOrchestrator:
         if result.status in ("submitted", "dry_run"):
             db.Application.create(job=job, resume=resume, method="ats", status=result.status, company=job.company,
                                   confirmation=result.confirmation, screenshot_path=result.screenshot)
-            job.set_status("queued" if dry_run else "applied", result.confirmation)
-            await self.notifier.applied(job, resume, result.confirmation or "", dry_run=dry_run)
+            confirmation = result.confirmation or ""
+            if job.source not in AUTO_ATS:  # e.g. found on LinkedIn, applied on the company's own portal
+                confirmation = f"found on {job.source}, applied on company portal | {confirmation}"
+            job.set_status("queued" if dry_run else "applied", confirmation)
+            await self.notifier.applied(job, resume, confirmation, dry_run=dry_run)
             return result.status
         db.Application.create(job=job, resume=resume, method="ats", status="failed", company=job.company,
                               error=result.error, screenshot_path=result.screenshot)
