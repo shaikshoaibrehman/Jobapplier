@@ -161,3 +161,34 @@ def test_blocked_or_empty_response_rotates_to_next_model(monkeypatch):
     _patch_transport(monkeypatch, lambda r: httpx.Response(200, json={"choices": [{"message": {"content": ""}}]}))
     with pytest.raises(LLMError, match="empty response"):
         asyncio.run(providers.OpenAICompatClient(providers.GROQ_URL, "k", ["m1", "m2"]).json("s", "p"))
+
+
+def test_gmail_login_hangup_is_reported_as_credentials_problem(monkeypatch):
+    import smtplib
+
+    from src.applying import email_apply
+    from src.config import Secrets
+
+    class HangsUpAtLogin:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self, *a, **k):
+            pass
+
+        def login(self, *a):
+            raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+
+    monkeypatch.setattr(email_apply.smtplib, "SMTP", HangsUpAtLogin)
+    monkeypatch.setattr(email_apply.smtplib, "SMTP_SSL", HangsUpAtLogin)
+    s = Secrets(gmail_address="me@gmail.com", gmail_app_password="abcdefghijklmnop")
+    with pytest.raises(email_apply.SmtpBlocked, match="closed it at login"):
+        email_apply._send(s, "me@gmail.com", "s", "b", None)
+    with pytest.raises(smtplib.SMTPAuthenticationError, match="empty"):
+        email_apply._send(Secrets(gmail_address="me@gmail.com", gmail_app_password=""), "x@y.com", "s", "b", None)

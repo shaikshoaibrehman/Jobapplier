@@ -41,7 +41,7 @@ class Secrets(BaseSettings):
     llm_providers: str = "ollama"
     gemini_api_key: str = ""
     gemini_models: str = "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemma-4-31b-it"
-    gemini_screen_models: str = "gemma-4-31b-it,gemma-4-26b-it,gemini-3.5-flash-lite"
+    gemini_screen_models: str = "gemma-4-31b-it,gemini-3.1-flash-lite,gemini-3.5-flash-lite"
     groq_api_key: str = ""
     groq_models: str = "llama-3.3-70b-versatile,llama-3.1-8b-instant"
     groq_screen_models: str = "llama-3.1-8b-instant,llama-3.3-70b-versatile"

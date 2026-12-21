@@ -79,6 +79,9 @@ def _send(secrets: Secrets, to: str, subject: str, body: str, attachment: Path |
         ctype, _ = mimetypes.guess_type(attachment.name)
         maintype, subtype = (ctype or "application/octet-stream").split("/", 1)
         msg.add_attachment(attachment.read_bytes(), maintype=maintype, subtype=subtype, filename=attachment.name)
+    if not secrets.gmail_app_password.strip():
+        raise smtplib.SMTPAuthenticationError(535, b"GMAIL_APP_PASSWORD in .env is empty: it must be the "
+                                                   b"16-letter Google App Password")
     ports = [secrets.gmail_smtp_port] + [p for p in (587, 465) if p != secrets.gmail_smtp_port]
     last_error: Exception | None = None
     for port in ports:
@@ -91,6 +94,11 @@ def _send(secrets: Secrets, to: str, subject: str, body: str, attachment: Path |
         except (OSError, smtplib.SMTPException) as exc:
             log.warning("SMTP port %s failed (%s), trying next port", port, exc)
             last_error = exc
+    if isinstance(last_error, SmtpLoginClosed):
+        raise SmtpBlocked("Gmail accepted the connection but closed it at login. Usually the App Password is wrong "
+                          "or was revoked, or Google blocked this sign-in (check that Gmail inbox for a 'security "
+                          "alert' and confirm it was you). Create a new App Password and put it in .env.") \
+            from last_error
     if isinstance(last_error, (smtplib.SMTPServerDisconnected, ConnectionError, TimeoutError)):
         raise SmtpBlocked("Gmail connection was cut on ports 587 and 465. This network is most likely blocking or "
                           "inspecting email traffic (common on office/VPN networks). Run python main.py --mode "
@@ -100,6 +108,10 @@ def _send(secrets: Secrets, to: str, subject: str, body: str, attachment: Path |
 
 class SmtpBlocked(RuntimeError):
     pass
+
+
+class SmtpLoginClosed(smtplib.SMTPServerDisconnected):
+    """Connected and TLS worked, but Gmail hung up at AUTH: a credentials/account problem, not the network."""
 
 
 def diagnose(secrets: Secrets) -> list[str]:
@@ -121,32 +133,38 @@ def diagnose(secrets: Secrets) -> list[str]:
                     with ssl.create_default_context().wrap_socket(sock, server_hostname="smtp.gmail.com") as tls:
                         issuer = dict(x[0] for x in tls.getpeercert()["issuer"]).get("organizationName", "?")
                 else:
-                    smtp = smtplib.SMTP()
-                    smtp.sock, smtp.file = sock, None
-                    smtp.getreply()
-                    smtp.ehlo()
-                    smtp.starttls(context=ssl.create_default_context())
-                    issuer = dict(x[0] for x in smtp.sock.getpeercert()["issuer"]).get("organizationName", "?")
+                    with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as smtp:
+                        smtp.starttls(context=ssl.create_default_context())
+                        issuer = dict(x[0] for x in smtp.sock.getpeercert()["issuer"]).get("organizationName", "?")
             verdict = "OK (Google)" if "google" in issuer.lower() else \
                 f"INTERCEPTED: certificate issued by '{issuer}', not Google - this network inspects email traffic"
             out.append(f"port {port}: reachable, TLS {verdict}")
         except ssl.SSLCertVerificationError as exc:
             out.append(f"port {port}: TLS certificate not trusted ({exc.verify_message}) - network intercepts email")
-        except (OSError, smtplib.SMTPException) as exc:
+        except Exception as exc:  # a diagnosis must never crash
             out.append(f"port {port}: cannot connect ({type(exc).__name__}: {exc}) - port blocked on this network")
+    if all("TLS OK" in line for line in out if line.startswith("port")):
+        out.append("Network is fine. If sending still fails at login: create a new Google App Password "
+                   "(myaccount.google.com/apppasswords) and check the Gmail inbox for a 'security alert'.")
     return out
 
 
+def _login(smtp: smtplib.SMTP, secrets: Secrets) -> None:
+    try:
+        smtp.login(secrets.gmail_address, secrets.gmail_app_password.replace(" ", ""))
+    except smtplib.SMTPServerDisconnected as exc:
+        raise SmtpLoginClosed(str(exc)) from exc
+
+
 def _smtp_send(secrets: Secrets, msg: EmailMessage, port: int) -> None:
-    password = secrets.gmail_app_password.replace(" ", "")
     if port == 465:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as smtp:
-            smtp.login(secrets.gmail_address, password)
+            _login(smtp, secrets)
             smtp.send_message(msg)
         return
     with smtplib.SMTP("smtp.gmail.com", port, timeout=60) as smtp:
         smtp.starttls()
-        smtp.login(secrets.gmail_address, password)
+        _login(smtp, secrets)
         smtp.send_message(msg)
 
 
