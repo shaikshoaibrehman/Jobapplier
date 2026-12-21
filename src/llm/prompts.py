@@ -32,7 +32,8 @@ EMAIL_SYSTEM = "You write concise, professional job application emails. Return s
 
 EMAIL_PROMPT = """Write a short job application email (90-150 words) from the candidate to the recruiter.
 Mention the role, 2 most relevant strengths from the candidate summary that match the job, that the tailored
-resume is attached, and that the candidate is seeking visa sponsorship/relocation from {location}.
+resume is attached, and that the candidate is open to relocating from {location}. Do NOT mention visa or
+sponsorship: a fixed sentence about it is appended automatically.
 No placeholders like [Name]; greet with "Dear Hiring Team," unless a name is given.
 Return JSON: {{"subject": str, "body": str}}
 
