@@ -1,0 +1,77 @@
+# Job Applier Agent – handoff for testing
+
+Python 3.11+ agent that searches jobs outside India, filters for visa sponsorship and fit, tailors resumes with AI,
+auto-applies where possible, hands the rest to the user on Telegram, and optionally cold-emails HR/agencies.
+Repo layout, conventions and commands: `AGENTS.md`. User guide: `README.md`. Unit tests: `pytest -q` (128 pass,
+no network needed; browser tests need `playwright install chromium`).
+
+## Run modes (`python main.py --mode ...`)
+| Mode | What it does |
+|---|---|
+| `all` | 24/7: Telegram bot + scheduler (search 60 min, apply 5 min, cold email 20 min, digest 08:00 IST, cleanup daily) |
+| `search [--dry-run]` | one search cycle (dry-run: nothing saved) |
+| `apply [--dry-run] [--job ID]` | one apply cycle (dry-run: fills forms, no submit/send) |
+| `outreach [--dry-run]` | one cold-email cycle (dry-run: shows found emails + drafts) |
+| `test-llm` | checks every configured AI provider/model with the keys in `.env` |
+| `test-email` / `test-outreach` | sends one email to yourself (prints a diagnosis if Gmail is blocked) |
+| `test-tailor --jd-file F` | tailors the resume to a job description file |
+| `resume-check` | resume quality report + AI rewrite suggestions |
+| `refresh-sponsors` | downloads UK/NL official sponsor registers |
+
+## Pipeline
+1. **Search** (`src/sources`): jobspy guest search (LinkedIn, Indeed, Glassdoor, Google, Bayt, Seek, HelloWork,
+   ZipRecruiter, sequential with delays, 429 → site paused 3 h), public ATS boards (Greenhouse, Lever, Ashby,
+   SmartRecruiters, Workable; `config/companies.yaml` + auto-discovered), Arbeitnow/Remotive/RemoteOK.
+2. **Filter** (`src/filtering`): India/remote exclusion, visa score (keywords + UK/NL sponsor registers + Gulf rule),
+   relevance (title + skills; Python/AI terms always pass), role-level duplicates (same company+title never twice),
+   **AI screening** (`ai_screen.py`: language required, years, visa, fit, blockers) on jobs that passed the rules.
+3. **Apply** (`src/applying/orchestrator.py`), one job per company per batch, ATS jobs first:
+   resolve apply method → for job-site jobs look up the same job on the company portal (`direct_lookup.py`) →
+   tailor resume (`src/tailoring`) → ATS form via Playwright (`form_filler.py`, `ats_appliers.py`) | email | manual
+   handoff on Telegram. Failed forms send unanswered questions to Telegram; replies are remembered
+   (`LearnedAnswer`) and the job is retried.
+4. **Outreach** (`src/outreach`, off by default, `/coldemail on`): agencies from `config/agencies.yaml` + company
+   sites → recruiting emails published on their own domain → default resume + note, 15/day, follow-up after 7 days,
+   IMAP bounce/reply/opt-out handling.
+5. **Telegram** (`src/telegram_bot`): notifications (IST), buttons (applied / not interested / referral), commands:
+   /status /jobs /applied /emails /pending /approve /reject /cv /referral /resumecheck /answers /forget /search
+   /apply /outreach /optout /coldemail on|off /applyemail on|off /pause /resume /digest /stats /settings /help.
+
+## AI provider switch (`.env`)
+- Laptop: `LLM_PROVIDERS=ollama` (local, `OLLAMA_MODEL=qwen2.5:7b-instruct`). AI screening off by default (slow).
+- Server: `LLM_PROVIDERS=gemini,groq` with `GEMINI_API_KEY` / `GROQ_API_KEY`. Order of fallback:
+  Gemini models (`GEMINI_MODELS`) → Groq models → no AI (base resume / templates). 429/5xx → next model.
+  Screening uses `GEMINI_SCREEN_MODELS` (Gemma first, largest free daily limit). Code: `src/llm/providers.py`.
+- **Model IDs are defaults and unverified** (`gemini-3.5-flash-lite`, `gemma-4-31b-it`, …): run `--mode test-llm`
+  and adjust `GEMINI_MODELS` to the IDs AI Studio lists for the key.
+
+## Server (Ubuntu 22.04/24.04, works on 1 GB RAM)
+```
+scp Jobapplier.zip ubuntu@SERVER:~
+ssh -t ubuntu@SERVER "unzip -o Jobapplier.zip -d ~/src && bash ~/src/Jobapplier/deploy/server_setup.sh"
+```
+`deploy/server_setup.sh` (asks to type RESET; `--yes` skips questions, `--fresh` also wipes job history):
+backs up and removes user/root crontabs, custom /etc/cron.d files, non-package systemd units (keeps
+snap/cloud/oracle/ssh/system units), Docker containers, tmux/screen, leftover python/node/java processes, old
+~/jobapplier; then installs packages, Python 3.11+ (deadsnakes on 22.04), 4 GB swap, IST timezone, app in
+~/jobapplier, venv + requirements, Chromium + deps, `.env` via wizard (sets `LLM_PROVIDERS=gemini,groq`), and the
+`jobapplier` systemd service (boot start, restart on crash). Re-run to update. Data: `~/.jobapplier/jobs.db`.
+
+## Test checklist (real network – not possible from the developer machine)
+1. `pytest -q` → 128 passed.
+2. `--mode test-llm` with real Gemini/Groq keys → each model OK, or note failing model IDs.
+3. `--mode test-email` → email received (fails with a diagnosis on networks blocking SMTP).
+4. `--mode search --dry-run` → per-source results; jobspy 429s pause LinkedIn; note sources that return 0.
+5. `--mode apply --dry-run` on queued jobs → screenshots in `logs/screenshots/`; check Greenhouse (react-select
+   dropdowns), Lever (location autocomplete, language grid), Ashby (CAPTCHA false positive fixed?), SmartRecruiters
+   (shadow DOM). Report the "Apply cycle:" lines from `logs/agent.log`.
+6. Telegram: /start /status; a failed form sends ❓ questions → reply → "Retrying"; 👥 referral button.
+7. `--mode outreach --dry-run` (with /coldemail on) → agency/company emails found + drafts.
+8. Server: run `deploy/server_setup.sh` on a fresh Ubuntu VM → service active, `journalctl -u jobapplier -f`.
+
+## Known limits / unverified on real sites
+- Auto-apply on real ATS forms not yet observed end-to-end (all fixes from live logs are covered by local HTML tests).
+- Ashby CAPTCHA and SmartRecruiters "submit not found" causes are inferred from logs.
+- LinkedIn/Indeed rate-limit cloud IPs more; Google Jobs often returns no data.
+- Gmail SMTP is blocked on corporate networks; run on a personal machine or server.
+- `experience_round_up: 1` states N years when the user has N-1 (user's choice; visa-letter risk documented).

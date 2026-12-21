@@ -12,7 +12,45 @@ class LLMError(Exception):
     pass
 
 
-class OllamaClient:
+class BaseLLM:
+    """Shared JSON/text helpers; subclasses implement _chat() and health()."""
+    model = ""
+
+    async def _chat(self, system: str, prompt: str, as_json: bool) -> str:
+        raise NotImplementedError
+
+    async def json(self, system: str, prompt: str, retries: int = 2) -> dict:
+        last = None
+        # Retries are for malformed JSON only. Network/HTTP failures raise LLMError at once: when the LLM is down
+        # or busy, waiting 3x the timeout would stall the apply cycle; callers fall back to the base resume instead.
+        for _ in range(retries + 1):
+            content = await self._chat(system, prompt, as_json=True)
+            try:
+                data = json.loads(_strip_fences(content))
+                if isinstance(data, dict):
+                    return data
+            except json.JSONDecodeError as exc:
+                last = exc
+            log.debug("LLM returned invalid JSON, retrying: %s", content[:200])
+        raise LLMError(f"LLM did not return valid JSON: {last}")
+
+    async def text(self, system: str, prompt: str) -> str:
+        return (await self._chat(system, prompt, as_json=False)).strip()
+
+    async def health(self) -> tuple[bool, str]:
+        raise NotImplementedError
+
+
+def _strip_fences(text: str) -> str:
+    """Models without a JSON mode often wrap JSON in ```json fences."""
+    text = (text or "").strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+        text = text.rsplit("```", 1)[0]
+    return text.strip()
+
+
+class OllamaClient(BaseLLM):
     def __init__(self, host: str, model: str, timeout: int = 240, temperature: float = 0.3, num_ctx: int = 4096,
                  num_predict: int = 1200, keep_alive: str = "30m"):
         self.host, self.model = host.rstrip("/"), model
@@ -38,24 +76,6 @@ class OllamaClient:
         except httpx.HTTPError as exc:
             raise LLMError(f"Ollama request failed: {exc}") from exc
         return resp.json().get("message", {}).get("content", "")
-
-    async def json(self, system: str, prompt: str, retries: int = 2) -> dict:
-        last = None
-        # Retries are for malformed JSON only. Network/HTTP failures raise LLMError at once: when Ollama is down or
-        # busy, waiting 3x the timeout would stall the apply cycle; callers fall back to the base resume instead.
-        for _ in range(retries + 1):
-            content = await self._chat(system, prompt, as_json=True)
-            try:
-                data = json.loads(content)
-                if isinstance(data, dict):
-                    return data
-            except json.JSONDecodeError as exc:
-                last = exc
-            log.debug("LLM returned invalid JSON, retrying: %s", content[:200])
-        raise LLMError(f"LLM did not return valid JSON: {last}")
-
-    async def text(self, system: str, prompt: str) -> str:
-        return (await self._chat(system, prompt, as_json=False)).strip()
 
     async def health(self) -> tuple[bool, str]:
         try:

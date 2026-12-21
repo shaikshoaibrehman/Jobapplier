@@ -34,6 +34,7 @@ class SearchReport:
     sources_ok: set[str] = field(default_factory=set)
     blocked: set[str] = field(default_factory=set)
     duplicates: int = 0
+    ai_rejected: int = 0
     discovered: list[str] = field(default_factory=list)
 
 
@@ -54,8 +55,8 @@ def reactivate_companies(days: int = 7) -> int:
 
 
 class SearchOrchestrator:
-    def __init__(self, cfg: AppConfig, prof: Profile, visa: VisaDetector):
-        self.cfg, self.prof, self.visa = cfg, prof, visa
+    def __init__(self, cfg: AppConfig, prof: Profile, visa: VisaDetector, screener=None):
+        self.cfg, self.prof, self.visa, self.screener = cfg, prof, visa, screener
         self.targets = (prof.target_titles or []) + cfg.search.keywords
 
     def title_ok(self, title: str, description: str = "") -> bool:
@@ -169,6 +170,8 @@ class SearchOrchestrator:
 
     async def run(self, dry_run: bool = False) -> SearchReport:
         report = SearchReport()
+        if self.screener:
+            self.screener.reset()
         listings = await self.collect(report)
         report.found = len(listings)
         # Auto-appliable (ATS) copies first, so when the same role is also on LinkedIn/Indeed the ATS one wins.
@@ -194,6 +197,10 @@ class SearchOrchestrator:
                     report.duplicates += 1
                 else:
                     seen_roles.add(ev.role_key)
+                    if self.screener and (why := await self.screener.check(
+                            listing.title, listing.company, listing.location, listing.description)):
+                        ev.status, ev.reason = "filtered", f"AI screening: {why}"
+                        report.ai_rejected += 1
             report.new += 1
             report.evaluations.append(ev)
             if dry_run:
@@ -208,8 +215,8 @@ class SearchOrchestrator:
             db.set_setting("last_search_at", db.utcnow().isoformat())
             if report.new:
                 db.set_setting("last_new_job_at", db.utcnow().isoformat())
-        log.info("Search done: found=%d new=%d queued=%d errors=%d", report.found, report.new,
-                 len(report.queued), len(report.errors))
+        log.info("Search done: found=%d new=%d queued=%d ai_rejected=%d errors=%d", report.found, report.new,
+                 len(report.queued), report.ai_rejected, len(report.errors))
         return report
 
     async def _discover(self, report: SearchReport) -> None:

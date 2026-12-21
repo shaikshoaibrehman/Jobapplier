@@ -24,6 +24,18 @@ Manual hand-off happens for LinkedIn/Indeed/Glassdoor listings, Workday/Taleo/iC
 CAPTCHAs, email-verification codes, unanswerable required questions, or any error. You get the tailored resume,
 the link, the reason and a screenshot, plus `[Done, applied]` / `[Not interested]` buttons.
 
+## Run on a server instead (Ubuntu, 1 GB RAM is enough)
+
+The AI runs online there (`LLM_PROVIDERS=gemini,groq` in `.env`, free API keys from aistudio.google.com and
+console.groq.com); on a laptop keep `LLM_PROVIDERS=ollama`. One command resets the server (old cron jobs,
+services, processes, all backed up first) and installs everything as a service that starts on boot:
+
+```
+scp Jobapplier.zip ubuntu@SERVER:~
+ssh -t ubuntu@SERVER "unzip -o Jobapplier.zip -d ~/src && bash ~/src/Jobapplier/deploy/server_setup.sh"
+```
+Then `cd ~/jobapplier && .venv/bin/python main.py --mode test-llm` to check your AI keys. See `HANDOFF.md`.
+
 ## Setup (on your personal laptop)
 
 1. Python 3.12 and git. Then:

@@ -182,7 +182,9 @@ async def apply_in_browser(ats: str, url: str, answerer: Answerer, resume: Path,
         return ApplyResult("failed", error=f"no browser applier for '{ats}' (supported: {', '.join(APPLIERS)}); "
                                            f"remove it from apply.ats_enabled")
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=headless, slow_mo=slow_mo or None)
+        # Low-memory flags: small servers have a tiny /dev/shm and no GPU.
+        browser = await pw.chromium.launch(headless=headless, slow_mo=slow_mo or None,
+                                           args=["--disable-dev-shm-usage", "--disable-gpu"])
         try:
             context = await browser.new_context(user_agent=USER_AGENT, viewport={"width": 1366, "height": 900},
                                                 locale="en-US")

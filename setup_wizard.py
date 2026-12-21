@@ -17,10 +17,14 @@ FIELDS = [
     ("GMAIL_ADDRESS", "Dedicated job-search Gmail address", False),
     ("GMAIL_APP_PASSWORD", "Gmail App Password (16 chars, needs 2FA enabled)", True),
     ("GMAIL_SMTP_PORT", "Gmail SMTP port (587 or 465; the other is tried automatically)", False),
-    ("OLLAMA_HOST", "Ollama host", False),
-    ("OLLAMA_MODEL", "Ollama model", False),
+    ("LLM_PROVIDERS", "AI provider(s): 'ollama' on a laptop, 'gemini,groq' on a small server", False),
+    ("OLLAMA_HOST", "Ollama host (laptop only)", False),
+    ("OLLAMA_MODEL", "Ollama model (laptop only)", False),
+    ("GEMINI_API_KEY", "Gemini API key from aistudio.google.com (Enter to skip)", True),
+    ("GROQ_API_KEY", "Groq API key from console.groq.com, starts with gsk_ (Enter to skip)", True),
 ]
-DEFAULTS = {"GMAIL_SMTP_PORT": "587", "OLLAMA_HOST": "http://localhost:11434", "OLLAMA_MODEL": "qwen2.5:7b-instruct"}
+DEFAULTS = {"GMAIL_SMTP_PORT": "587", "OLLAMA_HOST": "http://localhost:11434", "OLLAMA_MODEL": "qwen2.5:7b-instruct",
+            "LLM_PROVIDERS": "ollama"}
 
 
 def prompt_env() -> dict[str, str]:
@@ -33,7 +37,8 @@ def prompt_env() -> dict[str, str]:
         shown = ("*" * 6 if existing else "") if secret else existing
         ask = getpass.getpass if secret else input
         values[key] = (ask(f"{label} [{shown}]: ").strip() or existing)
-    env_path.write_text("".join(f"{k}={v}\n" for k, v in values.items()), encoding="utf-8")
+    merged = {**current, **values}  # keep settings the wizard doesn't ask about (model lists etc.)
+    env_path.write_text("".join(f"{k}={v}\n" for k, v in merged.items()), encoding="utf-8")
     print(f"\nSaved {env_path}")
     return values
 
@@ -84,11 +89,16 @@ def main() -> None:
     values = prompt_env()
     db.init_db(DB_PATH)
     print(f"Database ready: {DB_PATH}")
-    check_playwright()
-    check_word()
-    print(f"\nNOTE: the Ollama model '{values['OLLAMA_MODEL']}' is a ~4.7 GB download. Pull it on good Wi-Fi first:\n"
-          f"  ollama pull {values['OLLAMA_MODEL']}\n")
-    asyncio.run(check_ollama(values["OLLAMA_HOST"], values["OLLAMA_MODEL"]))
+    if "--no-browser" not in sys.argv:  # the server installer sets up Chromium itself
+        check_playwright()
+    if sys.platform == "win32":
+        check_word()
+    if "ollama" in values.get("LLM_PROVIDERS", "ollama").lower():
+        print(f"\nNOTE: the Ollama model '{values['OLLAMA_MODEL']}' is a ~4.7 GB download. Pull it on good Wi-Fi "
+              f"first:\n  ollama pull {values['OLLAMA_MODEL']}\n")
+        asyncio.run(check_ollama(values["OLLAMA_HOST"], values["OLLAMA_MODEL"]))
+    else:
+        print("\nAI provider: hosted. Check your keys with: python main.py --mode test-llm")
     asyncio.run(check_telegram(values["TELEGRAM_BOT_TOKEN"], values["TELEGRAM_CHAT_ID"]))
     print("\nNext: fill config/profile.yaml and config/config.yaml (keywords), then run:\n"
           "  python main.py --mode search --dry-run\n  python main.py --mode all")

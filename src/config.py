@@ -37,6 +37,14 @@ class Secrets(BaseSettings):
     gmail_smtp_port: int = 587
     ollama_host: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:7b-instruct"
+    # Which AI to use, in fallback order: "ollama" (local), or hosted "gemini,groq" for small servers.
+    llm_providers: str = "ollama"
+    gemini_api_key: str = ""
+    gemini_models: str = "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemma-4-31b-it"
+    gemini_screen_models: str = "gemma-4-31b-it,gemma-4-26b-it,gemini-3.5-flash-lite"
+    groq_api_key: str = ""
+    groq_models: str = "llama-3.3-70b-versatile,llama-3.1-8b-instant"
+    groq_screen_models: str = "llama-3.1-8b-instant,llama-3.3-70b-versatile"
 
 
 class SearchCfg(BaseModel):
@@ -67,6 +75,8 @@ class FilterCfg(BaseModel):
     must_apply_terms: list[str] = ["Python", "AI", "ML", "machine learning", "artificial intelligence", "LLM",
                                    "GenAI", "generative AI", "deep learning", "NLP"]
     must_apply_requires_tech_title: bool = True
+    ai_screening: bool | str = "auto"  # true | false | "auto" (on with Gemini/Groq, off with local Ollama)
+    ai_screening_max_per_cycle: int = 80
 
 
 class ApplyCfg(BaseModel):

@@ -7,6 +7,7 @@
   python main.py --mode test-email           # sends one test email with your base resume to yourself
   python main.py --mode outreach [--dry-run] # one cold-email cycle (dry run: find HR emails + show drafts)
   python main.py --mode test-outreach        # sends one cold email (with default resume) to yourself
+  python main.py --mode test-llm             # checks every configured AI provider/model with your keys
   python main.py --mode refresh-sponsors     # download UK/NL official sponsor registers
 """
 from __future__ import annotations
@@ -199,10 +200,42 @@ def print_email_diagnosis(exc: Exception) -> None:
           "If it says '535 ... not accepted': create a new Gmail App Password and put it in .env.")
 
 
+async def test_llm(agent) -> None:
+    """Check every configured AI provider/model with a tiny JSON request, so problems show before real use."""
+    import time
+
+    from src.llm.providers import ChainLLM
+
+    s = secrets()
+    print(f"LLM_PROVIDERS = {s.llm_providers}")
+    for purpose, llm in (("resume/emails", agent.llm), ("job screening", agent.screen_llm)):
+        clients = llm.clients if isinstance(llm, ChainLLM) else [llm]
+        print(f"\n== {purpose} ==")
+        for client in clients:
+            ok, msg = await client.health()
+            print(f"  {type(client).__name__}: key/connection {'OK' if ok else 'PROBLEM - ' + msg}")
+            for model in getattr(client, "models", [client.model]):
+                single = getattr(client, "models", None) is not None
+                if single:
+                    saved, client.models = client.models, [model]
+                start = time.monotonic()
+                try:
+                    data = await client.json("Return strict JSON only.", 'Return {"ok": true, "word": "hello"}')
+                    print(f"    {model}: OK in {time.monotonic() - start:.1f}s -> {data}")
+                except Exception as exc:
+                    print(f"    {model}: FAILED - {str(exc)[:200]}")
+                finally:
+                    if single:
+                        client.models = saved
+
+
 async def run_once(args) -> None:
     if args.mode == "outreach":
         async def go(agent):
             await outreach_once(agent, args)
+    elif args.mode == "test-llm":
+        async def go(agent):
+            await test_llm(agent)
     elif args.mode == "resume-check":
         async def go(agent):
             from src import resume_check
@@ -236,7 +269,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Autonomous job applier agent")
     parser.add_argument("--mode", default="all",
                         choices=["all", "bot", "search", "apply", "outreach", "test-tailor", "test-email",
-                                 "test-outreach", "resume-check", "refresh-sponsors"])
+                                 "test-outreach", "resume-check", "test-llm", "refresh-sponsors"])
     parser.add_argument("--dry-run", action="store_true",
                         help="search: don't save; apply: fill but don't submit/send; outreach: find + draft, don't send")
     parser.add_argument("--job", type=int, help="job id (apply / test-tailor)")

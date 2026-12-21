@@ -73,6 +73,11 @@ filters:
   # true: a term found only in the description counts just for technical titles (engineer, developer, data...),
   # so Sales/HR/Marketing jobs at AI companies are skipped. Set false to apply to those too.
   must_apply_requires_tech_title: true
+  # AI second opinion on jobs that passed the rules: rejects jobs needing a language you don't speak
+  # (German, Dutch...), far more years than you have, no sponsorship, or not really your kind of role.
+  # "auto" = on when using Gemini/Groq (server), off with local Ollama (laptop; too slow). true/false to force.
+  ai_screening: auto
+  ai_screening_max_per_cycle: 80
 
 apply:
   enabled: true

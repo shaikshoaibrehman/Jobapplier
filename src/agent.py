@@ -13,7 +13,8 @@ from src.applying.orchestrator import ApplyOrchestrator
 from src.config import SPONSOR_DIR, answers, companies, config, profile, secrets, visa_patterns
 from src.filtering.sponsor_registers import SponsorIndex
 from src.filtering.visa import VisaDetector
-from src.llm.ollama_client import OllamaClient
+from src.filtering.ai_screen import AIScreener
+from src.llm.providers import is_local, make_llm
 from src.outreach.campaign import Outreach, OutreachReport
 from src.sources.orchestrator import SearchOrchestrator, SearchReport, source_counts_since, sync_seed_companies
 from src.telegram_bot.notifier import Notifier, flag, local_time
@@ -26,13 +27,17 @@ class Agent:
     def __init__(self, notifier: Notifier):
         self.cfg, self.prof, self.secrets = config(), profile(), secrets()
         self.notifier = notifier
-        self.llm = OllamaClient(self.secrets.ollama_host, self.secrets.ollama_model, self.cfg.llm.timeout_seconds,
-                                self.cfg.llm.temperature, self.cfg.llm.num_ctx, self.cfg.llm.num_predict,
-                                self.cfg.llm.keep_alive)
+        self.llm = make_llm(self.secrets, self.cfg.llm)
+        self.screen_llm = make_llm(self.secrets, self.cfg.llm, purpose="screen")
         self.sponsors = SponsorIndex(SPONSOR_DIR)
         self.sponsors.load()
         self.visa = VisaDetector(visa_patterns(), self.sponsors.lookup)
-        self.searcher = SearchOrchestrator(self.cfg, self.prof, self.visa)
+        f = self.cfg.filters
+        # AI screening: "auto" = on with a hosted AI (Gemini/Groq), off with local Ollama (too slow for many calls)
+        screening = f.ai_screening is True or (f.ai_screening == "auto" and not is_local(self.secrets))
+        screener = AIScreener(self.screen_llm, self.prof, (self.prof.target_titles or []) + self.cfg.search.keywords,
+                              self.cfg.tailoring.experience_round_up, f.ai_screening_max_per_cycle) if screening else None
+        self.searcher = SearchOrchestrator(self.cfg, self.prof, self.visa, screener)
         self.applier = ApplyOrchestrator(self.cfg, self.prof, answers(), self.secrets, self.llm, notifier)
         self.outreach = Outreach(self.cfg, self.prof, self.secrets, self.llm, notifier, self.applier.tailor)
         self.search_lock, self.apply_lock, self.outreach_lock = asyncio.Lock(), asyncio.Lock(), asyncio.Lock()
