@@ -314,3 +314,45 @@ def test_role_already_handled_is_not_processed_again(memdb, prof, answers):
     orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, None)
     assert asyncio.run(orch.process(again)).startswith("skipped (already handled")
     assert db.Job.get_by_id(again.id).status == "filtered"
+
+
+# ---------- one company must not dominate ----------
+def test_batch_takes_one_job_per_company_and_caps_company(memdb, prof, answers, monkeypatch):
+    from src.applying import orchestrator as apply_mod
+
+    for i in range(6):
+        db.Job.create(source="lever", fingerprint=f"p{i}", url=f"p{i}", title=f"Role {i}", company="Palantir",
+                      ats_type="lever", relevance=0.9)
+    db.Job.create(source="lever", fingerprint="w", url="w", title="Dev", company="Wise", relevance=0.5)
+    seen = []
+
+    async def fake_process(self, job, dry_run=False, capped=False):
+        seen.append(job.company)
+        return "ok"
+
+    monkeypatch.setattr(apply_mod.ApplyOrchestrator, "process", fake_process)
+    cfg = AppConfig.model_validate({"apply": {"batch_size": 5}})
+    asyncio.run(apply_mod.ApplyOrchestrator(cfg, prof, answers, None, None, None).run_cycle())
+    assert seen == ["Palantir", "Wise"]
+
+
+def test_company_limit_counts_manual_handoffs(memdb, prof, answers):
+    from src.applying import orchestrator as apply_mod
+
+    for i in range(3):
+        db.Job.create(source="lever", fingerprint=f"h{i}", url=f"h{i}", title=f"R{i}", company="Palantir",
+                      status="manual_pending")
+    job = db.Job.create(source="lever", fingerprint="n", url="n", title="New", company="palantir", status="queued")
+    orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, None)
+    assert asyncio.run(orch.process(job)) == "skipped (company limit)"
+    assert "already handled" in db.Job.get_by_id(job.id).status_reason
+
+
+def test_repeatedly_failing_form_is_skipped(memdb, prof, answers):
+    from src.applying import orchestrator as apply_mod
+
+    job = db.Job.create(source="ashby", fingerprint="o", url="o", title="T", company="OpenAI")
+    for _ in range(2):
+        db.Application.create(job=job, method="ats", status="failed", company="OpenAI")
+    orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, None)
+    assert orch._form_keeps_failing("openai") and not orch._form_keeps_failing("Wise")

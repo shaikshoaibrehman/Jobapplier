@@ -81,6 +81,12 @@ apply:
   min_relevance_to_auto_apply: 0.5
   max_per_day: 40
   max_per_company_30d: 2
+  # Max jobs per company in 30 days counting EVERY outcome (auto-applied, emailed, sent to you to apply).
+  # Big companies list 50+ openings; without this one company fills your whole queue and Telegram.
+  max_jobs_per_company_30d: 3
+  # After this many failed form attempts at a company in 7 days, its jobs go straight to you (no browser),
+  # so the agent doesn't waste minutes per job on a form it can't complete.
+  skip_form_after_failures: 2
   email_max_per_day: 20
   email_max_per_domain_per_day: 3
   # Jobs processed per apply cycle. Each needs ~1-4 min of local LLM time (resume tailoring), so the LLM, not

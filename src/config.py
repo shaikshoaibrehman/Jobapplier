@@ -76,6 +76,8 @@ class ApplyCfg(BaseModel):
     min_relevance_to_auto_apply: float = 0.5
     max_per_day: int = 40
     max_per_company_30d: int = 2
+    max_jobs_per_company_30d: int = 3
+    skip_form_after_failures: int = 2
     email_max_per_day: int = 20
     email_max_per_domain_per_day: int = 3
     batch_size: int = 5

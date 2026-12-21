@@ -40,9 +40,26 @@ class ApplyOrchestrator:
         return db.Job.get_or_none(db.Job.role_key == job.role_key, db.Job.id != job.id,
                                   db.Job.status.in_(HANDLED_STATUSES))
 
-    def _company_capped(self, company: str) -> bool:
+    def _company_capped(self, company: str) -> str | None:
+        """Too many jobs at one company look like spam to its recruiters and crowd out other companies.
+        Counts every outcome (auto-applied, emailed, sent to you), not only successful auto-applies."""
         since = db.utcnow() - dt.timedelta(days=30)
-        return db.count_applications_since(since, company=company) >= self.cfg.apply.max_per_company_30d
+        a = self.cfg.apply
+        if db.count_applications_since(since, company=company) >= a.max_per_company_30d:
+            return f"{a.max_per_company_30d} applications to this company in 30 days"
+        handled = db.Job.select().where(db.fn.LOWER(db.Job.company) == company.lower(),
+                                        db.Job.status.in_(HANDLED_STATUSES), db.Job.updated_at >= since).count()
+        if handled >= a.max_jobs_per_company_30d:
+            return f"{a.max_jobs_per_company_30d} jobs from this company already handled in 30 days"
+        return None
+
+    def _form_keeps_failing(self, company: str) -> bool:
+        """Don't spend minutes opening a browser for a company whose form already failed repeatedly."""
+        since = db.utcnow() - dt.timedelta(days=7)
+        A = db.Application
+        failures = A.select().where(A.method == "ats", A.status == "failed", A.created_at >= since,
+                                    db.fn.LOWER(A.company) == company.lower()).count()
+        return failures >= self.cfg.apply.skip_form_after_failures
 
     async def run_cycle(self, dry_run: bool = False, job_ids: list[int] | None = None) -> list[str]:
         if not self.cfg.apply.enabled and not job_ids:
@@ -54,8 +71,16 @@ class ApplyOrchestrator:
             # Explicit retries may re-run failed/manual/filtered jobs, never ones already applied to.
             query = db.Job.select().where(db.Job.id.in_(job_ids), db.Job.status.not_in(TERMINAL_STATUSES))
         auto_first = db.Job.ats_type.in_(sorted(AUTO_ATS)).desc()  # real auto-applies before manual handoffs
-        jobs = list(query.order_by(auto_first, db.Job.relevance.desc(), db.Job.found_at.desc())
-                    .limit(self.cfg.apply.batch_size))
+        candidates = query.order_by(auto_first, db.Job.relevance.desc(), db.Job.found_at.desc()) \
+            .limit(self.cfg.apply.batch_size * 20)
+        jobs, seen_companies = [], set()
+        for job in candidates:  # one job per company per batch, so no single company fills the queue
+            if job.company.lower() in seen_companies and not job_ids:
+                continue
+            seen_companies.add(job.company.lower())
+            jobs.append(job)
+            if len(jobs) >= self.cfg.apply.batch_size:
+                break
         outcomes = []
         for job in jobs:
             # The daily cap limits automatic submissions only; manual handoffs (resume + link) keep flowing.
@@ -64,9 +89,9 @@ class ApplyOrchestrator:
         return outcomes
 
     async def process(self, job: db.Job, dry_run: bool = False, capped: bool = False) -> str:
-        if self._company_capped(job.company) and not dry_run:
-            job.set_status("ignored", f"company cap ({self.cfg.apply.max_per_company_30d} per 30 days) reached")
-            return "skipped (company cap)"
+        if not dry_run and (why := self._company_capped(job.company)):
+            job.set_status("ignored", f"company limit: {why}")
+            return "skipped (company limit)"
         if done := self._already_handled(job):
             job.set_status("filtered", f"duplicate: same role already {done.status} as #{done.id}")
             return f"skipped (already handled as #{done.id})"
@@ -82,6 +107,10 @@ class ApplyOrchestrator:
             if job.relevance < self.cfg.apply.min_relevance_to_auto_apply:
                 return await self._manual(job, resume, f"match {job.relevance:.0%} below auto-apply threshold", resolution.url, dry_run=dry_run)
             if resolution.method == "ats" and resolution.ats in self.cfg.apply.ats_enabled:
+                if self._form_keeps_failing(job.company):
+                    return await self._manual(job, resume, f"{resolution.ats} form at {job.company} failed "
+                                              f"repeatedly; skipped the browser to save time", resolution.url,
+                                              dry_run=dry_run)
                 return await self._apply_ats(job, resume, resolution, dry_run)
             if resolution.method == "email" and self.cfg.apply.email_enabled:
                 if not db.switch_on("applyemail"):
