@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from html import escape
+from pathlib import Path
 
 from telegram import Update
 from telegram.constants import ParseMode
@@ -152,8 +153,20 @@ async def cv(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not resume:
         await _reply(update, "No tailored resume for that job yet. Usage: /cv &lt;id&gt;")
         return
-    job = resume.job
-    await _agent(ctx).notifier.document(resume.best_path, f"📄 Resume for #{job.id}\n{job_line(job)}\n🔗 {escape(job.url)}")
+    job, agent = resume.job, _agent(ctx)
+    caption = f"📄 Resume for #{job.id}\n{job_line(job)}\n🔗 {escape(job.url)}"
+    if Path(resume.best_path).exists():
+        await agent.notifier.document(resume.best_path, caption)
+        return
+    await _reply(update, "That resume was removed by the automatic cleanup; making a fresh one…")
+
+    async def rebuild():
+        from src.tailoring.tailor import prepare_resume
+
+        fresh = await prepare_resume(job, agent.applier.tailor, agent.cfg.tailoring.generate_pdf)
+        await agent.notifier.document(fresh.best_path, caption)
+
+    ctx.application.create_task(_guarded(agent, "Resume rebuild", rebuild()))
 
 
 async def _send_referral(update: Update, ctx: ContextTypes.DEFAULT_TYPE, job_id: int) -> None:

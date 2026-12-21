@@ -129,6 +129,12 @@ class OutreachCfg(BaseModel):
     interval_minutes: int = 20
 
 
+class HousekeepingCfg(BaseModel):
+    keep_resumes_days: int = 7  # jobs that are finished (applied, emailed, you applied, rejected, filtered)
+    keep_pending_resumes_days: int = 30  # jobs still waiting for you to apply manually
+    keep_screenshots_days: int = 14
+
+
 class AppConfig(BaseModel):
     search: SearchCfg = SearchCfg()
     filters: FilterCfg = FilterCfg()
@@ -138,6 +144,7 @@ class AppConfig(BaseModel):
     llm: LlmCfg = LlmCfg()
     sponsor_registers: SponsorCfg = SponsorCfg()
     outreach: OutreachCfg = OutreachCfg()
+    housekeeping: HousekeepingCfg = HousekeepingCfg()
 
 
 class Role(BaseModel):

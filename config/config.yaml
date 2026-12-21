@@ -153,3 +153,11 @@ outreach:
 sponsor_registers:
   enabled: true
   refresh_days: 7
+
+# Old tailored resumes and screenshots are deleted automatically once a day (and at start-up).
+housekeeping:
+  # Finished jobs (auto-applied, emailed, you marked applied, rejected): delete their resumes after N days.
+  keep_resumes_days: 7
+  # Jobs still waiting for you to apply manually keep their resume longer (the Telegram file and /cv need it).
+  keep_pending_resumes_days: 30
+  keep_screenshots_days: 14

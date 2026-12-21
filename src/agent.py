@@ -8,7 +8,7 @@ import logging
 import httpx
 from peewee import fn
 
-from src import db
+from src import db, housekeeping
 from src.applying.orchestrator import ApplyOrchestrator
 from src.config import SPONSOR_DIR, answers, companies, config, profile, secrets, visa_patterns
 from src.filtering.sponsor_registers import SponsorIndex
@@ -42,6 +42,7 @@ class Agent:
             db.Job.status == "applying").execute()
         if stuck:
             log.info("Re-queued %d job(s) interrupted by the last shutdown", stuck)
+        housekeeping.clean(self.cfg.housekeeping)
 
     # ---------- cycles ----------
     async def search_cycle(self, dry_run: bool = False, force: bool = False) -> SearchReport | None:
@@ -187,3 +188,4 @@ class Agent:
 
     async def send_digest(self) -> None:
         await self.notifier.text(await self.digest_text())
+        housekeeping.clean(self.cfg.housekeeping)  # daily: delete resumes/screenshots no longer needed
