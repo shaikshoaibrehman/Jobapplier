@@ -201,6 +201,6 @@ cat <<EOF
   Check mail: cd $APP && .venv/bin/python main.py --mode test-email
   Live log:   tail -f $APP/logs/agent.log        (or: journalctl -u $SERVICE -f)
   Restart:    sudo systemctl restart $SERVICE    Stop: sudo systemctl stop $SERVICE
-  Update:     upload the new zip, unzip it, run this same script again (add --yes to skip questions)
+  Update:     bash ~/src/Jobapplier/deploy/update.sh   (git pull + reinstall + restart, no reset)
   Telegram:   send /start and /status to your bot
 EOF
