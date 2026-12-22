@@ -19,12 +19,34 @@ summary: >
   code and delivering reliable, production-ready software solutions.
 
 # Leave empty to compute from the earliest experience start date.
-total_experience_years:
+total_experience_years: 3
 
 # Reused verbatim in free-text work-authorisation form fields and in application email footers.
 visa_note: "I am an Indian national and will require visa sponsorship to work in this country."
 notice_period: "30 days"
 expected_salary: "Negotiable"
+# Expected salary by job country (forms that need a number). Other countries use expected_salary above.
+expected_salary_by_country:
+  AE: "AED 20,000 per month"
+  SA: "AED 20,000 per month (or equivalent in SAR)"
+  QA: "AED 20,000 per month (or equivalent in QAR)"
+  KW: "AED 20,000 per month (or equivalent in KWD)"
+  OM: "AED 20,000 per month (or equivalent in OMR)"
+  BH: "AED 20,000 per month (or equivalent in BHD)"
+  DE: "EUR 65,000 per year"
+  NL: "EUR 65,000 per year"
+  IE: "EUR 65,000 per year"
+  FR: "EUR 65,000 per year"
+  BE: "EUR 65,000 per year"
+  LU: "EUR 65,000 per year"
+  AT: "EUR 65,000 per year"
+  ES: "EUR 65,000 per year"
+  GB: "GBP 60,000 per year"
+  SG: "SGD 7,500 per month"
+nationality: "Indian"
+has_valid_passport: true
+postal_code: "560001"
+gender: "Male"  # other equal-opportunity questions are answered "Decline to self-identify"
 
 target_titles:
   - "Software Engineer II"
@@ -133,4 +155,4 @@ projects:
     description: "End-to-end RAG pipeline for PDF ingestion and natural-language Q&A, with ChromaDB vector indexing, semantic retrieval, and LLaMA 3.3 response generation via FastAPI endpoints."
     tech: [Python, LangChain, FastAPI, ChromaDB, Groq, LLaMA 3.3]
 
-languages: ["English", "Hindi", "Telugu", "Urdu"]
+languages: ["English (Fluent)", "Hindi (Native)", "Telugu (Fluent)", "Urdu (Fluent)"]

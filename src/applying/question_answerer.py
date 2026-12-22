@@ -101,12 +101,13 @@ def best_option(answer: str, options: list[str]) -> str | None:
 class Answerer:
     def __init__(self, prof: Profile, answers: Answers, llm: OllamaClient | None, use_llm: bool,
                  job_title: str = "", company: str = "", years_text: str = "", guess: bool = False,
-                 cover_letter: str | None = None):
+                 cover_letter: str | None = None, country: str | None = None):
         self.prof, self.answers, self.llm, self.use_llm = prof, answers, llm, use_llm
         self.job_title, self.company = job_title, company
         self.learned = _load_learned()
         self.guess = guess
         self.cover_letter = cover_letter
+        self.salary = prof.salary_for(country)
         role = prof.current_role
         edu = prof.education[0] if prof.education else None
         country = prof.location.split(",")[-1].strip() if prof.location else ""
@@ -141,8 +142,11 @@ class Answerer:
         ]
 
     def _fill(self, template: str) -> str:
-        return template.format(notice_period=self.prof.notice_period, expected_salary=self.prof.expected_salary,
-                               years=self.years, location=self.prof.location)
+        passport = {True: "Yes", False: "No"}.get(self.prof.has_valid_passport, "Yes")
+        return template.format(notice_period=self.prof.notice_period, expected_salary=self.salary,
+                               years=self.years, location=self.prof.location, gender=self.prof.gender or
+                               "Decline to self-identify", nationality=self.prof.nationality or "Indian",
+                               passport=passport, postal_code=self.prof.postal_code or "")
 
     def static(self, label: str) -> str | None:
         text = _clean_label(label)
@@ -204,7 +208,7 @@ class Answerer:
         if kind == "number" or re.search(r"how many|years|number of", q):
             return self.years
         if re.search(r"salary|compensation|ctc|pay", q):
-            return self.prof.expected_salary or "Negotiable"
+            return self.salary or "Negotiable"
         if re.search(r"url|link|website|portfolio|github|linkedin", q):
             return self.prof.linkedin or self.prof.github or self.prof.website or None
         if re.search(r"city|location|where|address|country", q):

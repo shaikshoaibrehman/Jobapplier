@@ -191,7 +191,7 @@ class ApplyOrchestrator:
         adj = json.loads(resume.experience_adjustment or "{}")
         return Answerer(self.prof, self.answers, self.llm, self.cfg.apply.llm_free_text_answers, job.title,
                         job.company, str(adj.get("stated") or ""), guess=self.cfg.apply.guess_unanswered,
-                        cover_letter=resume.cover_letter)
+                        cover_letter=resume.cover_letter, country=job.country_code)
 
     def in_apply_window(self, job: db.Job, now: dt.datetime | None = None) -> bool:
         """apply_windows: {"DE": "08:00-11:00", "default": ""} in the job country's local time. No window = always."""

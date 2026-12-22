@@ -242,3 +242,21 @@ def test_cover_letter_skipped_without_ai(prof):
             raise LLMError("offline")
 
     assert asyncio.run(ResumeTailor(Down(), prof, TailorCfg()).cover_letter("T", "C", "d", "3 years")) is None
+
+
+# ---------- personal details: salary per country, nationality, passport, postcode, gender ----------
+def test_personal_details_answers(prof, answers):
+    prof.expected_salary_by_country = {"AE": "AED 20,000 per month", "DE": "EUR 65,000 per year"}
+    prof.nationality, prof.has_valid_passport, prof.postal_code, prof.gender = "Indian", True, "560001", "Male"
+    de = Answerer(prof, answers, None, False, country="DE")
+    ae = Answerer(prof, answers, None, False, country="AE")
+    us = Answerer(prof, answers, None, False, country="US")
+    assert de.static("What are your salary expectations?") == "EUR 65,000 per year"
+    assert ae.static("Expected salary*") == "AED 20,000 per month"
+    assert us.static("Expected salary*") == prof.expected_salary
+    assert de.static("Current salary") == "Prefer not to disclose"
+    assert de.static("Nationality*") == "Indian"
+    assert de.static("Do you hold a valid passport?") == "Yes"
+    assert de.static("Postal code") == "560001"
+    assert de.static("Gender") == "Male"
+    assert de.static("Veteran status") == "Decline to self-identify"

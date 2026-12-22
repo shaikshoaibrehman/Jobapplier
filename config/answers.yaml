@@ -10,13 +10,23 @@ rules:
     answer: "Yes"
   - patterns: ["notice period", "when can you start", "start date", "availability to start"]
     answer: "{notice_period}"
+  - patterns: ["current (salary|ctc|compensation|package)", "present (salary|ctc)"]
+    answer: "Prefer not to disclose"
   - patterns: ["salary", "compensation", "pay expectation", "expected (ctc|pay)"]
     answer: "{expected_salary}"
   - patterns: ["how did you hear", "where did you (hear|find)", "source"]
     answer: "Job board"
   - patterns: ["years of (professional |relevant |work )?experience", "how many years"]
     answer: "{years}"
-  - patterns: ["gender", "pronoun", "race", "ethnic", "veteran", "disabilit", "sexual orientation", "transgender"]
+  - patterns: ["^gender", "what is your gender", "^sex$"]
+    answer: "{gender}"
+  - patterns: ["nationality", "citizenship", "country of citizenship"]
+    answer: "{nationality}"
+  - patterns: ["valid passport", "hold a passport", "have a passport"]
+    answer: "{passport}"
+  - patterns: ["postal code", "post code", "postcode", "zip", "pin code", "pincode"]
+    answer: "{postal_code}"
+  - patterns: ["pronoun", "race", "ethnic", "veteran", "disabilit", "sexual orientation", "transgender"]
     answer: "Decline to self-identify"
   - patterns: ["previously (worked|employed)", "worked (for|at) .* before", "former employee"]
     answer: "No"

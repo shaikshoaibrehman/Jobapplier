@@ -209,6 +209,14 @@ class Profile(BaseModel):
     visa_note: str = ""
     notice_period: str = "30 days"
     expected_salary: str = "Negotiable"
+    expected_salary_by_country: dict[str, str] = {}
+    nationality: str = ""
+    has_valid_passport: bool | None = None
+    postal_code: str = ""
+    gender: str = ""
+
+    def salary_for(self, country_code: str | None) -> str:
+        return self.expected_salary_by_country.get((country_code or "").upper()) or self.expected_salary
     target_titles: list[str] = []
     skills: list[str] = []
     experience: list[Role] = []
