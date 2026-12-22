@@ -5,6 +5,8 @@ import datetime as dt
 import json
 import logging
 import random
+import re
+from collections import Counter
 import time
 from dataclasses import dataclass, field
 
@@ -217,6 +219,10 @@ class SearchOrchestrator:
                 db.set_setting("last_new_job_at", db.utcnow().isoformat())
         log.info("Search done: found=%d new=%d queued=%d ai_rejected=%d errors=%d", report.found, report.new,
                  len(report.queued), report.ai_rejected, len(report.errors))
+        reasons = Counter(re.sub(r"\d[\d.,%]*", "N", e.reason or "?")[:60]
+                          for e in report.evaluations if e.status == "filtered")
+        if reasons:  # why new jobs were dropped, so the filters can be tuned
+            log.info("Filtered this cycle: %s", "; ".join(f"{n}x {r}" for r, n in reasons.most_common(8)))
         return report
 
     async def _discover(self, report: SearchReport) -> None:

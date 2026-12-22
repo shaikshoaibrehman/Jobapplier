@@ -68,3 +68,27 @@ def fetch(secrets: Secrets, since_days: int = 30, limit: int = 300) -> list[emai
             if parts and isinstance(parts[0], tuple):
                 messages.append(email.message_from_bytes(parts[0][1]))
         return messages
+
+
+_CODE = re.compile(r"(?:security|verification|confirmation)?\s*code[^:\n]{0,80}[:\s]\s*([A-Za-z0-9]{6,10})\b", re.I)
+
+
+def find_security_code(secrets: Secrets, sender: str, after: dt.datetime) -> str | None:
+    """Blocking. Newest email from `sender` (e.g. greenhouse) received after `after` (UTC) that contains a
+    security/verification code; returns the code. Used to finish applications that email a code."""
+    since = after.strftime("%d-%b-%Y")
+    with imaplib.IMAP4_SSL("imap.gmail.com", timeout=60) as imap:
+        imap.login(secrets.gmail_address, secrets.gmail_app_password.replace(" ", ""))
+        imap.select("INBOX", readonly=True)
+        _, data = imap.search(None, f'(SINCE {since} FROM "{sender}")')
+        for num in reversed((data[0] or b"").split()[-10:]):
+            _, parts = imap.fetch(num, "(RFC822)")
+            msg = email.message_from_bytes(parts[0][1])
+            received = email.utils.parsedate_to_datetime(msg.get("Date", "")) if msg.get("Date") else None
+            if received and received.astimezone(dt.timezone.utc).replace(tzinfo=None) < after - dt.timedelta(seconds=60):
+                continue
+            for match in _CODE.finditer(_text(msg)):
+                code = match.group(1)
+                if re.search(r"\d", code) or code.isupper():  # skip plain words like "below"
+                    return code
+    return None

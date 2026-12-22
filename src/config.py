@@ -89,6 +89,7 @@ class ApplyCfg(BaseModel):
     max_jobs_per_company_30d: int = 3
     skip_form_after_failures: int = 2
     direct_lookup: bool = True
+    guess_unanswered: bool = True  # required questions nothing could answer get a best guess instead of manual
     direct_lookup_web_search: bool = True
     direct_lookup_web_per_cycle: int = 10
     email_max_per_day: int = 20

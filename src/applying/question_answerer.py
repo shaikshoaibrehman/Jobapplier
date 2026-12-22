@@ -95,10 +95,11 @@ def best_option(answer: str, options: list[str]) -> str | None:
 
 class Answerer:
     def __init__(self, prof: Profile, answers: Answers, llm: OllamaClient | None, use_llm: bool,
-                 job_title: str = "", company: str = "", years_text: str = ""):
+                 job_title: str = "", company: str = "", years_text: str = "", guess: bool = False):
         self.prof, self.answers, self.llm, self.use_llm = prof, answers, llm, use_llm
         self.job_title, self.company = job_title, company
         self.learned = _load_learned()
+        self.guess = guess
         role = prof.current_role
         edu = prof.education[0] if prof.education else None
         country = prof.location.split(",")[-1].strip() if prof.location else ""
@@ -163,9 +164,45 @@ class Answerer:
             chosen = best_option(static, options)
             if chosen:
                 return chosen
-        if not required or not self.use_llm or not self.llm:
+        if not required:
             return None
-        return await self._llm_answer(label, kind, options)
+        answer = await self._llm_answer(label, kind, options) if self.use_llm and self.llm else None
+        if answer is None and self.guess:  # never leave a required question empty: best reasonable guess
+            answer = self.guess_answer(label, kind, options)
+            if answer:
+                log.info("Guessed answer for '%s': %s", _clean_label(label)[:80], answer[:60])
+        return answer
+
+    def guess_answer(self, label: str, kind: str, options: list[str]) -> str | None:
+        """Last resort for required questions nothing else could answer, so the application still goes through.
+        Prefers answers that keep the candidate in the process without claiming facts that are clearly false."""
+        q = _clean_label(label).lower()
+        real = [o for o in options if o.strip() and not re.match(r"^(select|choose|--|please)", o.strip(), re.I)]
+        if real:
+            negative = re.search(r"previously|former|before|relative|related to|criminal|convicted|clearance|"
+                                 r"citizen|currently (authori|eligible)|non-?compete|restriction|government official",
+                                 q)
+            for want in (("no",) if negative else ("yes",)):
+                if hit := next((o for o in real if re.match(rf"{want}\b", o.strip(), re.I)), None):
+                    return hit
+            if hit := next((o for o in real if re.search(r"prefer not|decline|don.?t wish", o, re.I)), None):
+                return hit
+            if hit := best_option(self.prof.location.split(",")[-1].strip(), real) if self.prof.location else None:
+                return hit
+            return real[0]
+        if re.search(r"when|start date|earliest|availab|notice|can you (join|start)", q):
+            return self.prof.notice_period or "Immediately"
+        if kind == "number" or re.search(r"how many|years|number of", q):
+            return self.years
+        if re.search(r"salary|compensation|ctc|pay", q):
+            return self.prof.expected_salary or "Negotiable"
+        if re.search(r"url|link|website|portfolio|github|linkedin", q):
+            return self.prof.linkedin or self.prof.github or self.prof.website or None
+        if re.search(r"city|location|where|address|country", q):
+            return self.prof.location or None
+        if kind == "long text" or re.search(r"why|describe|tell us|explain|what", q):
+            return " ".join(re.split(r"(?<=[.!?])\s+", self.prof.summary.strip())[:2]) or "Please see my resume."
+        return "Yes" if kind in ("checkbox",) else "Please see my attached resume."
 
     def learned_answer(self, label: str) -> str | None:
         key = norm_question(label)

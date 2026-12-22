@@ -1,6 +1,7 @@
 """Browser appliers for ATS platforms whose application forms are publicly reachable without an account."""
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import re
 from dataclasses import dataclass
@@ -82,6 +83,27 @@ class BaseApplier:
         except Exception:
             return ""
 
+    code_fetcher = None  # async (ats, submitted_at) -> code | None; set by apply_in_browser
+
+    async def _enter_code(self, page: Page, code: str) -> bool:
+        """Single code field, or one box per character (typing moves to the next box)."""
+        boxes = page.locator('input[autocomplete="one-time-code"], input[id*="security" i], input[name*="security" i],'
+                             ' input[id*="code" i]:not([type="hidden"]), input[name*="code" i]:not([type="hidden"]),'
+                             ' input[aria-label*="code" i], input[maxlength="1"]')
+        count = await boxes.count()
+        if not count:
+            return False
+        try:
+            if count >= len(code):
+                for i, ch in enumerate(code):
+                    await boxes.nth(i).fill(ch, timeout=5000)
+            else:
+                await boxes.first.fill(code, timeout=5000)
+        except Exception as exc:
+            log.info("Could not enter security code: %s", exc)
+            return False
+        return True
+
     async def _wait_outcome(self, page: Page, before_body: str, before_url: str, seconds: int = 25) -> str:
         matches = lambda text: {m.group(0).lower() for m in SUCCESS.finditer(text)}  # noqa: E731
         already = matches(before_body)
@@ -127,6 +149,7 @@ class BaseApplier:
                                screenshot=await self._shot(page, shot))
         await human_pause(1.0, 2.5)
         before_body, before_url = await self._body(page), page.url
+        submitted_at = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
         if not await self._click_first(page, self.submit_buttons, 2000):
             return ApplyResult("failed", error="submit button not found", screenshot=await self._shot(page, shot))
 
@@ -134,6 +157,17 @@ class BaseApplier:
         screenshot = await self._shot(page, shot)
         if outcome == "success":
             return ApplyResult("submitted", confirmation=f"{self.ats}: confirmation page detected", screenshot=screenshot)
+        if outcome == "verification" and self.code_fetcher:
+            # Greenhouse emails a security code after submit: read it from Gmail and finish the application.
+            code = await self.code_fetcher(self.ats, submitted_at)
+            if code and await self._enter_code(page, code):
+                before_body, before_url = await self._body(page), page.url
+                await self._click_first(page, self.submit_buttons, 2000)
+                outcome = await self._wait_outcome(page, before_body, before_url)
+                screenshot = await self._shot(page, shot)
+                if outcome == "success":
+                    return ApplyResult("submitted", confirmation=f"{self.ats}: confirmed with emailed security code",
+                                       screenshot=screenshot)
         if outcome == "verification":
             return ApplyResult("failed", error="email verification code required — check your Gmail and finish manually",
                                screenshot=screenshot)
@@ -176,11 +210,12 @@ APPLIERS: dict[str, BaseApplier] = {
 
 
 async def apply_in_browser(ats: str, url: str, answerer: Answerer, resume: Path, *, dry_run: bool, headless: bool,
-                           slow_mo: int, shot: Path) -> ApplyResult:
-    applier = APPLIERS.get(ats)
-    if applier is None:
+                           slow_mo: int, shot: Path, code_fetcher=None) -> ApplyResult:
+    if ats not in APPLIERS:
         return ApplyResult("failed", error=f"no browser applier for '{ats}' (supported: {', '.join(APPLIERS)}); "
                                            f"remove it from apply.ats_enabled")
+    applier = type(APPLIERS[ats])()  # fresh instance per application
+    applier.code_fetcher = code_fetcher
     async with async_playwright() as pw:
         # Low-memory flags: small servers have a tiny /dev/shm and no GPU.
         browser = await pw.chromium.launch(headless=headless, slow_mo=slow_mo or None,

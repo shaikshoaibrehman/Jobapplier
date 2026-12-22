@@ -95,6 +95,10 @@ apply:
   # Before sending you a LinkedIn/Indeed/Glassdoor job, look for the SAME job (same title, same country) on the
   # company's own careers portal (Greenhouse/Lever/Ashby/SmartRecruiters/Workable) and apply there instead.
   direct_lookup: true
+  # Required form questions that nothing could answer (profile, answers.yaml, your Telegram answers, AI) get a
+  # best guess (e.g. "Yes", your notice period, years, location) so the application still goes through.
+  # false = send those jobs to you instead.
+  guess_unanswered: true
   # Also use a web search to find that job's page when the company's board name isn't obvious.
   direct_lookup_web_search: true
   direct_lookup_web_per_cycle: 10

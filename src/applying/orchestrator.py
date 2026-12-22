@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import logging
@@ -176,7 +177,22 @@ class ApplyOrchestrator:
     def _answerer(self, job: db.Job, resume: db.ResumeVersion) -> Answerer:
         adj = json.loads(resume.experience_adjustment or "{}")
         return Answerer(self.prof, self.answers, self.llm, self.cfg.apply.llm_free_text_answers, job.title,
-                        job.company, str(adj.get("stated") or ""))
+                        job.company, str(adj.get("stated") or ""), guess=self.cfg.apply.guess_unanswered)
+
+    async def _security_code(self, ats: str, submitted_at: dt.datetime) -> str | None:
+        """Poll Gmail for the security code the ATS just emailed (Greenhouse); up to ~2 minutes."""
+        from src.outreach import mailbox
+
+        for _ in range(12):
+            await asyncio.sleep(10)
+            try:
+                code = await asyncio.to_thread(mailbox.find_security_code, self.secrets, ats, submitted_at)
+            except Exception as exc:
+                log.info("Could not read security code from Gmail: %s", exc)
+                return None
+            if code:
+                return code
+        return None
 
     async def _apply_ats(self, job: db.Job, resume: db.ResumeVersion, res: Resolution, dry_run: bool) -> str:
         shot = SCREENSHOT_DIR / f"{job.id}_{res.ats}_{db.utcnow():%Y%m%d%H%M%S}.png"
@@ -184,6 +200,7 @@ class ApplyOrchestrator:
         result: ApplyResult = await apply_in_browser(
             res.ats, res.url, self._answerer(job, resume), Path(resume.best_path), dry_run=dry_run,
             headless=self.cfg.apply.headless, slow_mo=self.cfg.apply.slow_mo_ms, shot=shot,
+            code_fetcher=self._security_code if self.secrets and self.secrets.gmail_app_password else None,
         )
         if result.status in ("submitted", "dry_run"):
             db.Application.create(job=job, resume=resume, method="ats", status=result.status, company=job.company,

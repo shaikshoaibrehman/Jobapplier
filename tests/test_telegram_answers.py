@@ -160,3 +160,29 @@ def test_no_retry_when_you_already_applied_or_rejected(memdb):
         asyncio.run(handlers.on_reply(SimpleNamespace(effective_message=Msg("Bachelor's", 600 + i)), ctx))
         assert "No retry" in replies[-1] and not tasks
         assert db.Job.get_by_id(job.id).status == status  # untouched, no duplicate application
+
+
+# ---------- best-guess answers for required questions ----------
+def test_required_questions_get_a_guess_instead_of_manual(prof, answers):
+    prof.notice_period, prof.location = "30 days", "Bangalore, India"
+    a = Answerer(prof, answers, None, False, guess=True)
+    run = lambda *args: asyncio.run(a.answer(*args, required=True))  # noqa: E731
+    assert run("Do you have experience with Kafka?*", "single choice", ["Select...", "Yes", "No"]) == "Yes"
+    assert run("Have you previously worked for us?*", "single choice", ["Yes", "No"]) == "No"
+    assert run("🗓️ When can you start?*", "text", []) == "30 days"
+    assert run("Pick your timezone*", "single choice", ["UTC", "IST (India)", "CET"]) == "IST (India)"
+    assert run("Why do you want to join us?*", "long text", []).startswith(prof.summary.split(".")[0])
+    off = Answerer(prof, answers, None, False, guess=False)
+    assert asyncio.run(off.answer("Do you have experience with Kafka?*", "single choice", ["Yes", "No"], True)) is None
+
+
+def test_security_code_extraction():
+    import email as email_lib
+
+    from src.outreach import mailbox
+
+    m = email_lib.message.EmailMessage()
+    m["From"], m["Subject"] = "no-reply@us.greenhouse-mail.io", "Security code for your application"
+    m.set_content("Copy and paste this code into the security code field on your application: Xk92LmQa\n"
+                  "Please see the code below if the field is hidden.")
+    assert [c.group(1) for c in mailbox._CODE.finditer(mailbox._text(m))][0] == "Xk92LmQa"
