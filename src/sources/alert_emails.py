@@ -50,7 +50,8 @@ def parse_alert(html: str) -> list[JobListing]:
     for a in BeautifulSoup(html, "html.parser").find_all("a", href=True):
         href = a["href"].replace("&amp;", "&")
         title = " ".join(a.get_text(" ", strip=True).split())
-        if not JOB_LINK.search(href) or not (4 <= len(title) <= 120) or re.search(r"view|see all|apply|unsubscribe",
+        if not JOB_LINK.search(href) or not (4 <= len(title) <= 120) or re.search(
+                r"^(view|see|apply)\b|\bview (all|more|job)|see all|\bapply now\b|unsubscribe",
                                                                                      title, re.I):
             continue
         url = _clean_link(href)
