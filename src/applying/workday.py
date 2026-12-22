@@ -150,6 +150,9 @@ class WorkdayApplier(BaseApplier):
                 await self._click_first(page, APPLY, 2000)
                 await self._click_first(page, APPLY_MANUALLY, 1500)
                 await page.wait_for_timeout(2000)
+            elif "verify" in (await self._body(page)).lower():
+                # Verification email didn't arrive in time (or Gmail not configured); don't burn the failure quota.
+                return "Workday account created — click the verification link in your Gmail inbox, then retry"
         if await page.locator(PASSWORD).first.is_visible(timeout=1500):
             await self._sign_in(page, account)
         if await page.locator(PASSWORD).first.is_visible(timeout=1500):

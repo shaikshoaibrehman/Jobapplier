@@ -291,7 +291,8 @@ class ApplyOrchestrator:
             on_account_created=self._account_created,
         )
         if res.ats == "workday":
-            workday.record(workday.host_of(res.url), result.status in ("submitted", "dry_run"))
+            verify_pending = "verify" in (result.error or "").lower() and result.status == "failed"
+            workday.record(workday.host_of(res.url), result.status in ("submitted", "dry_run") or verify_pending)
         if result.status in ("submitted", "dry_run"):
             db.Application.create(job=job, resume=resume, method="ats", status=result.status, company=job.company,
                                   confirmation=result.confirmation, screenshot_path=result.screenshot)
