@@ -2,7 +2,7 @@
 
 Python 3.11+ agent that searches jobs outside India, filters for visa sponsorship and fit, tailors resumes with AI,
 auto-applies where possible, hands the rest to the user on Telegram, and optionally cold-emails HR/agencies.
-Repo layout, conventions and commands: `AGENTS.md`. User guide: `README.md`. Unit tests: `pytest -q` (128 pass,
+Repo layout, conventions and commands: `AGENTS.md`. User guide: `README.md`. Unit tests: `pytest -q` (167 pass,
 no network needed; browser tests need `playwright install chromium`).
 
 ## Run modes (`python main.py --mode ...`)
@@ -59,8 +59,27 @@ snap/cloud/oracle/ssh/system units), Docker containers, tmux/screen, leftover py
 ~/jobapplier, venv + requirements, Chromium + deps, `.env` via wizard (sets `LLM_PROVIDERS=gemini,groq`), and the
 `jobapplier` systemd service (boot start, restart on crash). Re-run to update. Data: `~/.jobapplier/jobs.db`.
 
+## Added in the "less user work, more applications" round (commits 6344054..e6793b4)
+| Feature | Where | Config / command |
+|---|---|---|
+| Form questions never wait on Telegram; best guesses fill required fields | `orchestrator._manual`, `question_answerer.guess_answer` | `apply.ask_questions_on_telegram: false`, `apply.guess_unanswered: true` |
+| Greenhouse emailed security codes read from Gmail | `ats_appliers` + `mailbox.find_security_code` | automatic |
+| Apply order: ATS → posted <48 h → relevance; Google dropped | `orchestrator.run_cycle` | `jobspy_sites` |
+| Naukrigulf, GulfTalent, Wellfound (HTML, 3 h block cooldown) | `src/sources/scraped.py` | `/naukrigulf on\|off`, `/source <name> on\|off` |
+| MyCareersFuture, Bundesagentur, EURES (official APIs) | `src/sources/gov_boards.py` | `search.boards` |
+| Personio ATS (detect, XML feed, applier) | `ats.py`, `ats_boards.personio`, `PersonioApplier` | `apply.ats_enabled` |
+| Recruiter/referral email after strong applies (published contacts only) | `Outreach.referral_for_job`, `agent.send_referrals` | `outreach.referrals`, `/coldemail on` |
+| HR auto-replies (acknowledgement / info / rejection); interview, salary → Telegram | `src/outreach/responder.py`, `campaign._respond` | automatic, max 2 per thread |
+| Cover letter per job (forms + email body) | `ResumeTailor.cover_letter` | `tailoring.cover_letter` |
+| Follow-up 7–14 days after emailed applications | `orchestrator.follow_up_applications` | `apply.follow_up_enabled` |
+| Remote +0.08 relevance; per-country apply windows | `evaluate.py`, `orchestrator.in_apply_window` | `filters.remote_boost`, `apply.apply_windows` |
+| Conversion report | `src/conversion.py` | `/conversion [days]`, `/interview <id>` |
+
+Unverified on live sites: Naukrigulf/GulfTalent/Wellfound selectors (log line "<site>: N cards parsed"),
+EURES/Bundesagentur endpoints ("unavailable" warnings), Personio form layout, Greenhouse code email format.
+
 ## Test checklist (real network – not possible from the developer machine)
-1. `pytest -q` → 128 passed.
+1. `pytest -q` → 167 passed.
 2. `--mode test-llm` with real Gemini/Groq keys → each model OK, or note failing model IDs.
 3. `--mode test-email` → email received (fails with a diagnosis on networks blocking SMTP).
 4. `--mode search --dry-run` → per-source results; jobspy 429s pause LinkedIn; note sources that return 0.

@@ -9,8 +9,15 @@
   `main.py` (CLI + scheduler). DB is SQLite via peewee at `~/.jobapplier/jobs.db` (outside the code folder and
   OneDrive; override with `JOBAPPLIER_DATA_DIR`). An old `<code>/data/jobs.db` is copied there once on start.
 - Config: `config/*.yaml`, secrets in `.env` (never commit). Profile YAML is the single source of truth for resumes.
-- `src/outreach` = cold emails to HR (domains -> finder -> composer -> campaign; mailbox = IMAP bounces/replies).
-  Never guess email addresses; one email per company domain; opt-out line in every email.
-- LLM is Ollama only (`src/llm/ollama_client.py`); every LLM call must have a non-LLM fallback.
-- The user develops on an Elevance corporate laptop but runs the agent on a personal laptop. The corporate network
-  may block some downloads/APIs.
+- `src/outreach` = cold emails to HR (domains -> finder -> composer -> campaign; mailbox = IMAP bounces/replies),
+  referral emails after strong applies (`Outreach.referral_for_job`), and `responder.py` (auto-replies to HR on safe
+  topics only; interview/salary/offer go to Telegram). Never guess email addresses; one contact per company domain;
+  opt-out line in cold emails.
+- Job sources: jobspy sites, ATS boards (`src/sources/ats_boards.py`, incl. Personio), `boards.py` APIs,
+  `scraped.py` (Naukrigulf, GulfTalent, Wellfound; 3 h cooldown when blocked), `gov_boards.py` (MyCareersFuture,
+  Bundesagentur, EURES). New sources must fail soft (log + return []).
+- LLM: `LLM_PROVIDERS` in `.env` = `ollama` (laptop) or `gemini,groq` (server), see `src/llm/providers.py`;
+  every LLM call must have a non-LLM fallback.
+- Server: Ubuntu 24.04 Oracle VM, `deploy/server_setup.sh` (first install), `deploy/update.sh` (git pull + restart).
+- The user develops on an Elevance corporate laptop but runs the agent on a server / personal laptop. The corporate
+  network may block some downloads/APIs.
