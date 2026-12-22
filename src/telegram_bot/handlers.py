@@ -26,6 +26,7 @@ HELP = """<b>Job Applier Agent</b>
 /referral &lt;id&gt; – who to ask at that company + a ready referral note
 Reply to a ❓ form question to answer it – the application is retried automatically
 /answers – form answers you've given (reused on future forms); /forget &lt;n&gt; to delete one
+/conversion [days] – which sources/countries lead to interviews; /interview &lt;id&gt; – flag an interview
 /resumecheck – check your resume for weak spots (numbers, wording, length)
 /search – run a search now
 /apply – run an apply cycle now
@@ -390,6 +391,23 @@ async def _switch(update: Update, ctx: ContextTypes.DEFAULT_TYPE, name: str) -> 
     await _reply(update, text)
 
 
+async def conversion_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    from src import conversion
+
+    days = _arg_int(ctx) or 30
+    await _reply(update, conversion.report(days))
+
+
+async def interview_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    from src import conversion
+
+    job_id = _arg_int(ctx)
+    if job_id and conversion.mark_interview(job_id):
+        await _reply(update, f"🎉 Marked #{job_id} as an interview. It now counts in /conversion.")
+    else:
+        await _reply(update, "Usage: /interview &lt;job id&gt; (a job you applied to)")
+
+
 SCRAPED_SOURCES = ("naukrigulf", "gulftalent", "wellfound")
 
 
@@ -460,7 +478,7 @@ def register(app: Application, chat_id: str) -> None:
         "pending": pending, "approve": approve, "reject": reject, "cv": cv, "search": search_now, "apply": apply_now,
         "pause": pause, "resume": resume, "digest": digest, "stats": stats, "settings": settings,
         "outreach": outreach, "optout": optout, "coldemail": coldemail, "applyemail": applyemail,
-        "naukrigulf": naukrigulf_cmd, "source": source_cmd,
+        "naukrigulf": naukrigulf_cmd, "source": source_cmd, "conversion": conversion_cmd, "interview": interview_cmd,
         "referral": referral_cmd, "resumecheck": resumecheck, "answers": answers_cmd, "forget": forget_cmd,
     }
     for name, handler in commands.items():
