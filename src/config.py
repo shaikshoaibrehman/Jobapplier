@@ -81,7 +81,7 @@ class FilterCfg(BaseModel):
 
 class ApplyCfg(BaseModel):
     enabled: bool = True
-    ats_enabled: list[str] = ["greenhouse", "lever", "ashby", "smartrecruiters", "workable"]
+    ats_enabled: list[str] = ["greenhouse", "lever", "ashby", "smartrecruiters", "workable", "personio"]
     email_enabled: bool = True
     min_relevance_to_auto_apply: float = 0.5
     max_per_day: int = 40

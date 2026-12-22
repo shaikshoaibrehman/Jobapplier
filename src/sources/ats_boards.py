@@ -169,7 +169,35 @@ async def workable(client: httpx.AsyncClient, token: str, title_ok) -> list[JobL
     return out
 
 
+async def personio(client: httpx.AsyncClient, token: str, title_ok) -> list[JobListing]:
+    """Personio's public XML job feed (common in Germany, Netherlands, Spain, Austria)."""
+    import xml.etree.ElementTree as ET
+
+    resp = await client.get(f"https://{token}.jobs.personio.de/xml", params={"language": "en"})
+    if resp.status_code == 404 or "<position" not in resp.text:
+        raise NotFound(token)
+    resp.raise_for_status()
+    root = ET.fromstring(resp.content)
+    out = []
+    for pos in root.iter("position"):
+        get = lambda tag, p=pos: (p.findtext(tag) or "").strip()  # noqa: E731
+        job_id, title = get("id"), get("name")
+        description = html_to_text(" ".join((d.findtext("value") or "") for d in pos.iter("jobDescription")))
+        if not job_id or not title or not title_ok(title, description):
+            continue
+        offices = [o.text.strip() for o in pos.iter("office") if o.text]
+        url = f"https://{token}.jobs.personio.de/job/{job_id}"
+        out.append(JobListing(
+            source="personio", external_id=job_id, url=url, apply_url=application_url("personio", token, job_id),
+            title=title, company=get("subcompany") or _pretty(token), location=", ".join(dict.fromkeys(offices)),
+            description=description, posted_at=from_iso(get("createdAt")),
+            ats_type="personio", ats_token=token, ats_job_id=job_id,
+        ))
+    return out
+
+
 FETCHERS = {
+    "personio": personio,
     "greenhouse": greenhouse,
     "lever": lever,
     "ashby": ashby,

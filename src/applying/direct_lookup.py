@@ -24,7 +24,7 @@ from src.sources.ats_discovery import slug_candidates
 
 log = logging.getLogger(__name__)
 
-BOARD_ATS = ("greenhouse", "lever", "ashby", "smartrecruiters", "workable")
+BOARD_ATS = ("greenhouse", "lever", "ashby", "smartrecruiters", "workable", "personio")
 _SENIORITY = {"senior", "sr", "junior", "jr", "lead", "staff", "principal", "ii", "iii", "i", "iv"}
 
 

@@ -19,7 +19,7 @@ from src.filtering.sponsor_registers import normalize_company
 
 log = logging.getLogger(__name__)
 
-PROBE_ATS = ("greenhouse", "lever", "ashby")
+PROBE_ATS = ("greenhouse", "lever", "ashby", "personio")
 RETRY_MISSES_AFTER_DAYS = 60
 
 

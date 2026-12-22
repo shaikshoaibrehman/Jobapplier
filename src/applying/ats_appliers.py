@@ -204,8 +204,14 @@ class WorkableApplier(BaseApplier):
     open_buttons = ['a:has-text("Apply for this job")', 'button:has-text("Apply for this job")']
 
 
+class PersonioApplier(BaseApplier):
+    ats = "personio"
+    open_buttons = ['button:has-text("Apply")', 'a:has-text("Apply for this position")', 'a[href*="#apply"]']
+
+
 APPLIERS: dict[str, BaseApplier] = {
-    a.ats: a for a in (GreenhouseApplier(), LeverApplier(), AshbyApplier(), SmartRecruitersApplier(), WorkableApplier())
+    a.ats: a for a in (GreenhouseApplier(), LeverApplier(), AshbyApplier(), SmartRecruitersApplier(),
+                       WorkableApplier(), PersonioApplier())
 }
 
 
