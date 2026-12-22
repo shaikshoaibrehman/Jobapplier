@@ -75,6 +75,7 @@ class FilterCfg(BaseModel):
     must_apply_terms: list[str] = ["Python", "AI", "ML", "machine learning", "artificial intelligence", "LLM",
                                    "GenAI", "generative AI", "deep learning", "NLP"]
     must_apply_requires_tech_title: bool = True
+    remote_boost: float = 0.08  # remote jobs rank a bit higher
     ai_screening: bool | str = "auto"  # true | false | "auto" (on with Gemini/Groq, off with local Ollama)
     ai_screening_max_per_cycle: int = 80
 
@@ -90,6 +91,8 @@ class ApplyCfg(BaseModel):
     skip_form_after_failures: int = 2
     direct_lookup: bool = True
     guess_unanswered: bool = True  # required questions nothing could answer get a best guess instead of manual
+    # Per-country local-time windows for auto-apply submissions, e.g. {"DE": "08:00-11:00", "default": ""}.
+    apply_windows: dict[str, str] = {}
     follow_up_enabled: bool = True  # one follow-up 7-14 days after an emailed application with no reply
     ask_questions_on_telegram: bool = False  # send unanswered form questions to Telegram (nothing waits for them)
     direct_lookup_web_search: bool = True

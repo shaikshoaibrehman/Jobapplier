@@ -379,3 +379,34 @@ def test_apply_order_ats_then_fresh_then_older(memdb, prof, answers, monkeypatch
     monkeypatch.setattr(apply_mod.ApplyOrchestrator, "process", fake_process)
     asyncio.run(apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, None).run_cycle())
     assert seen == ["Ats", "Fresh", "Old"]
+
+
+# ---------- remote boost + per-country apply windows ----------
+def test_remote_jobs_get_relevance_boost(prof):
+    from src.config import visa_patterns
+    from src.filtering.evaluate import evaluate
+    from src.filtering.visa import VisaDetector
+    from src.models import JobListing
+
+    cfg = AppConfig.model_validate({"search": {"keywords": ["Backend Engineer"]}})
+    visa = VisaDetector(visa_patterns())
+    base = dict(source="lever", title="Backend Engineer", company="A", location="Berlin, Germany",
+                description="Django REST APIs, PostgreSQL. Visa sponsorship available.")
+    onsite = evaluate(JobListing(url="u1", **base), cfg, prof, visa).relevance
+    remote = evaluate(JobListing(url="u2", remote=True, **base), cfg, prof, visa).relevance
+    assert abs(remote - min(1.0, onsite + 0.08)) < 1e-6
+
+
+def test_apply_window_per_country(memdb, prof, answers):
+    import datetime as dt
+
+    from src.applying import orchestrator as apply_mod
+
+    cfg = AppConfig.model_validate({"apply": {"apply_windows": {"DE": "08:00-11:00", "default": ""}}})
+    orch = apply_mod.ApplyOrchestrator(cfg, prof, answers, None, None, None)
+    de = db.Job.create(source="personio", fingerprint="w1", url="w1", title="T", company="A", country_code="DE")
+    ae = db.Job.create(source="lever", fingerprint="w2", url="w2", title="T", company="B", country_code="AE")
+    utc = dt.timezone.utc
+    assert orch.in_apply_window(de, dt.datetime(2026, 12, 22, 8, 30, tzinfo=utc))  # 09:30 Berlin
+    assert not orch.in_apply_window(de, dt.datetime(2026, 12, 22, 14, 0, tzinfo=utc))  # 15:00 Berlin
+    assert orch.in_apply_window(ae, dt.datetime(2026, 12, 22, 14, 0, tzinfo=utc))  # default: no window

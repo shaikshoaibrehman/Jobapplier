@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import logging
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -25,6 +26,15 @@ log = logging.getLogger(__name__)
 
 TERMINAL_STATUSES = ["applied", "email_sent", "manual_done", "ignored"]
 RETRY_REASON = "retry: answers given in Telegram"
+COUNTRY_ZONES = {
+    "GB": "Europe/London", "IE": "Europe/Dublin", "DE": "Europe/Berlin", "NL": "Europe/Amsterdam",
+    "FR": "Europe/Paris", "BE": "Europe/Brussels", "LU": "Europe/Luxembourg", "CH": "Europe/Zurich",
+    "AT": "Europe/Vienna", "ES": "Europe/Madrid", "PT": "Europe/Lisbon", "SE": "Europe/Stockholm",
+    "DK": "Europe/Copenhagen", "FI": "Europe/Helsinki", "PL": "Europe/Warsaw", "IT": "Europe/Rome",
+    "AE": "Asia/Dubai", "SA": "Asia/Riyadh", "QA": "Asia/Qatar", "KW": "Asia/Kuwait", "OM": "Asia/Muscat",
+    "BH": "Asia/Bahrain", "SG": "Asia/Singapore", "MY": "Asia/Kuala_Lumpur", "JP": "Asia/Tokyo",
+    "AU": "Australia/Sydney", "NZ": "Pacific/Auckland", "CA": "America/Toronto", "US": "America/New_York",
+}
 
 
 def missing_questions(error: str | None) -> list[str]:
@@ -94,6 +104,8 @@ class ApplyOrchestrator:
         for job in candidates:  # one job per company per batch, so no single company fills the queue
             if job.company.lower() in seen_companies and not job_ids:
                 continue
+            if not job_ids and not dry_run and job.ats_type in AUTO_ATS and not self.in_apply_window(job):
+                continue  # submit when it's morning in the job's country; stays queued
             seen_companies.add(job.company.lower())
             jobs.append(job)
             if len(jobs) >= self.cfg.apply.batch_size:
@@ -180,6 +192,21 @@ class ApplyOrchestrator:
         return Answerer(self.prof, self.answers, self.llm, self.cfg.apply.llm_free_text_answers, job.title,
                         job.company, str(adj.get("stated") or ""), guess=self.cfg.apply.guess_unanswered,
                         cover_letter=resume.cover_letter)
+
+    def in_apply_window(self, job: db.Job, now: dt.datetime | None = None) -> bool:
+        """apply_windows: {"DE": "08:00-11:00", "default": ""} in the job country's local time. No window = always."""
+        windows = self.cfg.apply.apply_windows
+        window = windows.get((job.country_code or "").upper(), windows.get("default", "")) if windows else ""
+        zone = COUNTRY_ZONES.get((job.country_code or "").upper())
+        if not window or not zone:
+            return True
+        try:
+            start, end = (dt.time.fromisoformat(t.strip()) for t in window.split("-"))
+        except ValueError:
+            log.warning("Bad apply window %r for %s; ignoring it", window, job.country_code)
+            return True
+        local = (now or dt.datetime.now(dt.timezone.utc)).astimezone(ZoneInfo(zone)).time()
+        return start <= local < end if start <= end else (local >= start or local < end)
 
     async def follow_up_applications(self) -> int:
         """One short follow-up, in the same thread, to emailed applications sent 7-14 days ago with no reply.

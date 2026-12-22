@@ -33,6 +33,8 @@ def evaluate(listing: JobListing, cfg: AppConfig, prof: Profile, visa: VisaDetec
     score = relevance(listing.title, listing.description, targets, prof.skills, prof.years, req,
                       cfg.tailoring.experience_round_up)
     f = cfg.filters
+    if listing.remote and f.remote_boost:  # no relocation discussion: realistically more interviews
+        score = min(1.0, score + f.remote_boost)
     if must_apply_term(listing.title, listing.description, f.must_apply_terms, f.must_apply_requires_tech_title):
         # Must-apply jobs (e.g. Python / AI) pass the match filter and are auto-applied regardless of score.
         score = max(score, f.min_relevance, cfg.apply.min_relevance_to_auto_apply)

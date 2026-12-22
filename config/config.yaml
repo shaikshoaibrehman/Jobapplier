@@ -102,6 +102,10 @@ apply:
   # best guess (e.g. "Yes", your notice period, years, location) so the application still goes through.
   # false = send those jobs to you instead.
   guess_unanswered: true
+  # Optional: submit auto-applies only in these local-time windows of the job's country (recruiters see new
+  # applications first in the morning). Jobs outside their window stay queued. Empty = any time.
+  # Example:  apply_windows: {DE: "08:00-11:00", SG: "09:00-11:00", default: ""}
+  apply_windows: {}
   # Also use a web search to find that job's page when the company's board name isn't obvious.
   direct_lookup_web_search: true
   direct_lookup_web_per_cycle: 25
