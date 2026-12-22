@@ -57,8 +57,9 @@ def reactivate_companies(days: int = 7) -> int:
 
 
 class SearchOrchestrator:
-    def __init__(self, cfg: AppConfig, prof: Profile, visa: VisaDetector, screener=None):
+    def __init__(self, cfg: AppConfig, prof: Profile, visa: VisaDetector, screener=None, sponsor_targets=None):
         self.cfg, self.prof, self.visa, self.screener = cfg, prof, visa, screener
+        self.sponsor_targets = sponsor_targets
         self.targets = (prof.target_titles or []) + cfg.search.keywords
 
     def title_ok(self, title: str, description: str = "") -> bool:
@@ -232,15 +233,22 @@ class SearchOrchestrator:
             passed_visa = ev.visa.status != "no" and ev.visa.confidence >= self.cfg.filters.visa_min_confidence
             if ev.listing.ats_type not in AUTO_ATS and passed_visa and ev.listing.company != "Unknown":
                 companies.setdefault(ev.listing.company, set()).add(ev.listing.title)
-        if not companies:
-            return
-        async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20, follow_redirects=True) as client:
-            try:
-                added = await ats_discovery.discover(client, companies, self.cfg.search.ats_discovery_per_cycle)
-            except Exception as exc:
-                log.warning("ATS discovery failed: %s", exc)
-                return
+        added: list = []
+        if companies:
+            async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20, follow_redirects=True) as client:
+                try:
+                    added = await ats_discovery.discover(client, companies, self.cfg.search.ats_discovery_per_cycle)
+                except Exception as exc:
+                    log.warning("ATS discovery failed: %s", exc)
         report.discovered = [f"{company} ({ats})" for ats, _, company in added]
+        if self.sponsor_targets:
+            async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20, follow_redirects=True) as client:
+                try:
+                    found = await self.sponsor_targets.run(client)
+                except Exception as exc:
+                    log.warning("Sponsor targeting failed: %s", exc)
+                    found = []
+            report.discovered += [f"{company} ({ats}, sponsor)" for ats, _, company in found]
 
     @staticmethod
     def _handled_role(key: str) -> db.Job | None:

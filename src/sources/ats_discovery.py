@@ -52,11 +52,16 @@ async def _board(client: httpx.AsyncClient, ats: str, slug: str) -> tuple[list[s
             if resp.status_code != 200 or not isinstance(resp.json(), list):
                 return None
             return [j.get("text", "") for j in resp.json()], None
+        if ats == "personio":
+            from src.sources import ats_boards
+
+            jobs = await ats_boards.personio(client, slug, lambda t, d="": True)
+            return [j.title for j in jobs], (jobs[0].company if jobs else None)
         resp = await client.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}")
         if resp.status_code != 200:
             return None
         return [j.get("title", "") for j in resp.json().get("jobs", [])], None
-    except (httpx.HTTPError, ValueError, AttributeError):
+    except Exception:  # missing board, bad JSON/XML, network: treat as "no board"
         return None
 
 
@@ -75,17 +80,24 @@ def _due(company: str) -> bool:
     return last.endswith("|none") and db.utcnow() - when > dt.timedelta(days=RETRY_MISSES_AFTER_DAYS)
 
 
+def _exact_slug(company: str, slug: str, titles: set[str]) -> bool:
+    """No job titles to compare (sponsor-register names): accept only a long, exact name slug."""
+    return not titles and slug == "".join(normalize_company(company).split()) and len(slug) >= 8
+
+
 async def _probe(client: httpx.AsyncClient, company: str, titles: set[str], sem: asyncio.Semaphore):
     async with sem:
         for slug in slug_candidates(company):
             for ats in PROBE_ATS:
                 board = await _board(client, ats, slug)
-                if board and board[0] and belongs_to(company, titles, *board):
+                if board and board[0] and (belongs_to(company, titles, *board)
+                                           or (board[1] is None and _exact_slug(company, slug, titles))):
                     return ats, slug
         return None
 
 
-async def discover(client: httpx.AsyncClient, companies: dict[str, set[str]], limit: int) -> list[tuple[str, str, str]]:
+async def discover(client: httpx.AsyncClient, companies: dict[str, set[str]], limit: int,
+                   origin: str = "discovered") -> list[tuple[str, str, str]]:
     """companies: {company name: job titles seen}. Returns newly added (ats, slug, company)."""
     todo = [(c, t) for c, t in companies.items() if normalize_company(c) and _due(c)][:limit]
     if not todo:
@@ -97,7 +109,7 @@ async def discover(client: httpx.AsyncClient, companies: dict[str, set[str]], li
         key = f"probed:{normalize_company(company)}"
         if found:
             ats, slug = found
-            inserted = db.AtsCompany.insert(ats=ats, token=slug, origin="discovered").on_conflict_ignore().execute()
+            inserted = db.AtsCompany.insert(ats=ats, token=slug, origin=origin).on_conflict_ignore().execute()
             db.set_setting(key, f"{db.utcnow().isoformat()}|{ats}:{slug}")
             if inserted:
                 added.append((ats, slug, company))

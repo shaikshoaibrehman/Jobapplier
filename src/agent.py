@@ -14,6 +14,7 @@ from src.config import SPONSOR_DIR, answers, companies, config, profile, secrets
 from src.filtering.sponsor_registers import SponsorIndex
 from src.filtering.visa import VisaDetector
 from src.filtering.ai_screen import AIScreener
+from src.sources.sponsor_targets import SponsorTargets
 from src.llm.providers import is_local, make_llm
 from src.outreach.campaign import Outreach, OutreachReport
 from src.sources.orchestrator import SearchOrchestrator, SearchReport, source_counts_since, sync_seed_companies
@@ -37,7 +38,8 @@ class Agent:
         screening = f.ai_screening is True or (f.ai_screening == "auto" and not is_local(self.secrets))
         screener = AIScreener(self.screen_llm, self.prof, (self.prof.target_titles or []) + self.cfg.search.keywords,
                               self.cfg.tailoring.experience_round_up, f.ai_screening_max_per_cycle) if screening else None
-        self.searcher = SearchOrchestrator(self.cfg, self.prof, self.visa, screener)
+        self.searcher = SearchOrchestrator(self.cfg, self.prof, self.visa, screener,
+                                           SponsorTargets(self.sponsors, self.cfg.search.sponsor_probe_per_cycle))
         self.applier = ApplyOrchestrator(self.cfg, self.prof, answers(), self.secrets, self.llm, notifier)
         self.outreach = Outreach(self.cfg, self.prof, self.secrets, self.llm, notifier, self.applier.tailor)
         self.search_lock, self.apply_lock, self.outreach_lock = asyncio.Lock(), asyncio.Lock(), asyncio.Lock()

@@ -66,6 +66,7 @@ class SearchCfg(BaseModel):
     ats_companies_per_cycle: int = 40
     title_min_score: float = 0.5
     ats_discovery_per_cycle: int = 15
+    sponsor_probe_per_cycle: int = 40  # official sponsor-register companies checked for a job board
 
 
 class FilterCfg(BaseModel):
