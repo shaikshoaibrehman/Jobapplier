@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from src import db, warm
+from src import db, learning, warm
 from src.applying import email_apply, workday
 from src.applying.ats_appliers import ApplyResult, apply_in_browser
 from src.applying.direct_lookup import DirectLookup
@@ -116,7 +116,9 @@ class ApplyOrchestrator:
         candidates = query.order_by(auto_first, fresh, db.Job.relevance.desc(), db.Job.found_at.desc()) \
             .limit(self.cfg.apply.batch_size * 20)
         hot = warm.companies()
-        candidates = sorted(candidates, key=lambda j: not warm.is_warm(j.company, hot))  # warm companies first
+        boost = learning.boosted()  # sources/countries that convert best (weekly)
+        candidates = sorted(candidates, key=lambda j: (not warm.is_warm(j.company, hot),
+                                                       not learning.is_boosted(j, boost)))
         jobs, seen_companies = [], set()
         for job in candidates:  # one job per company per batch, so no single company fills the queue
             if job.company.lower() in seen_companies and not job_ids:

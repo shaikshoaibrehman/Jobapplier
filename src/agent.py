@@ -8,7 +8,7 @@ import logging
 import httpx
 from peewee import fn
 
-from src import db, housekeeping, titles
+from src import db, housekeeping, learning, titles
 from src.applying.orchestrator import ApplyOrchestrator
 from src.config import SPONSOR_DIR, answers, companies, config, profile, secrets, visa_patterns
 from src.filtering.sponsor_registers import SponsorIndex
@@ -231,3 +231,6 @@ class Agent:
     async def send_digest(self) -> None:
         await self.notifier.text(await self.digest_text())
         housekeeping.clean(self.cfg.housekeeping)  # daily: delete resumes/screenshots no longer needed
+        if (boost := learning.weekly()) and any(boost.values()):
+            await self.notifier.text("📈 Doing best lately, now prioritised: " + ", ".join(
+                boost["sources"] + boost["countries"]))

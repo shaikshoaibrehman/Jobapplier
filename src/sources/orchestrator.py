@@ -13,10 +13,11 @@ from dataclasses import dataclass, field
 import httpx
 from peewee import fn
 
-from src import db, warm
+from src import db, learning, warm
 from src.ats import AUTO_ATS
 from src.config import AppConfig, Profile
 from src.filtering.evaluate import Evaluation, evaluate
+from src.filtering.location import detect_country
 from src.filtering.relevance import is_open_application, must_apply_term, title_score
 from src.filtering.visa import VisaDetector
 from src.models import JobListing
@@ -74,6 +75,9 @@ class SearchOrchestrator:
     def _next_queries(self) -> list[tuple[str, str]]:
         s = self.cfg.search
         pairs = [(k, loc) for loc in s.locations for k in s.keywords]
+        hot = set(learning.boosted().get("countries", []))
+        if hot:  # countries that convert best are searched twice as often
+            pairs += [(k, loc) for loc in s.locations if detect_country(loc) in hot for k in s.keywords]
         if not pairs:
             return []
         cursor = int(db.get_setting("jobspy_cursor", "0")) % len(pairs)
