@@ -2,7 +2,7 @@
 
 Python 3.11+ agent that searches jobs outside India, filters for visa sponsorship and fit, tailors resumes with AI,
 auto-applies where possible, hands the rest to the user on Telegram, and optionally cold-emails HR/agencies.
-Repo layout, conventions and commands: `AGENTS.md`. User guide: `README.md`. Unit tests: `pytest -q` (176 pass,
+Repo layout, conventions and commands: `AGENTS.md`. User guide: `README.md`. Unit tests: `pytest -q` (203 pass,
 no network needed; browser tests need `playwright install chromium`).
 
 ## Run modes (`python main.py --mode ...`)
@@ -78,12 +78,25 @@ snap/cloud/oracle/ssh/system units), Docker containers, tmux/screen, leftover py
 | **Workday** auto-apply: one account per full host (`AtsAccount`), Gmail verification link, multi-step form; 2 failures in 7 days → manual | `src/applying/workday.py`, `mailbox.find_verification_link` | `apply.ats_enabled` (workday) |
 | Interview requests → Telegram with one-tap Calendly/Teams/Zoom/Meet buttons | `responder.meeting_links`, `campaign._respond` | automatic |
 | More "no sponsorship" phrases (EU passport, existing work permit…) | `config/visa_patterns.yaml` | edit file |
+| Sponsor-register companies → their job boards (~40 probed/cycle) | `src/sources/sponsor_targets.py` | `search.sponsor_probe_per_cycle` |
+| Hacker News "Who is hiring?" posts offering visas (daily) | `src/sources/hn_hiring.py` | board `hn_hiring` |
+| Remote-from-India boards: Himalayas, We Work Remotely, Working Nomads | `src/sources/remote_boards.py` | boards; skip visa filter (no visa needed) |
+| Agencies in UK/DE/NL/IE/SG (email names their market) | `config/agencies.yaml`, `composer.agency_template` | `/coldemail on` |
+| Extra job titles approved in Telegram | `src/titles.py` | `/titles` |
+| Poland, Portugal, Estonia, Czechia, Lithuania, Malta, Cyprus | `config.yaml`, `location.py`, `visa_patterns.yaml` | `search.locations` |
+| Open-application / talent-pool postings, once per company | `relevance.is_open_application` | automatic |
+| Job-alert emails from Gmail (every 2 h) | `src/sources/alert_emails.py` | board `job_alerts` (you create the alerts) |
+| Funding-news startups → job boards (daily) | `src/sources/funding_news.py` | `search.funding_news` |
+| Cold emails at 09:00–11:30 recipient time | `Outreach.in_send_window` | `outreach.send_window` |
+| Warm companies first (replied/interviewed) | `src/warm.py` | automatic |
+| Re-apply to roles re-posted 60+ days later (not rejected) | `orchestrator.reapply_due` | automatic |
+| Weekly learning: boost best-converting sources/countries | `src/learning.py` | automatic (needs 30+ applications per group) |
 
 Unverified on live sites: Workday tenants (log: "Workday account created", step errors + screenshots), Naukrigulf/GulfTalent/Wellfound selectors (log line "<site>: N cards parsed"),
 EURES/Bundesagentur endpoints ("unavailable" warnings), Personio form layout, Greenhouse code email format.
 
 ## Test checklist (real network – not possible from the developer machine)
-1. `pytest -q` → 176 passed.
+1. `pytest -q` → 203 passed.
 2. `--mode test-llm` with real Gemini/Groq keys → each model OK, or note failing model IDs.
 3. `--mode test-email` → email received (fails with a diagnosis on networks blocking SMTP).
 4. `--mode search --dry-run` → per-source results; jobspy 429s pause LinkedIn; note sources that return 0.
