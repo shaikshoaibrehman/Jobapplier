@@ -12,3 +12,29 @@ agencies:
   - {name: "Nadia Global", domain: "nadia-me.com", country: "AE"}
   - {name: "Kershaw Leonard", domain: "kershawleonard.com", country: "AE"}
   - {name: "TASC Outsourcing", domain: "tascoutsourcing.com", country: "AE"}
+  # UK
+  - {name: "Hays UK", domain: "hays.co.uk", country: "GB"}
+  - {name: "Michael Page UK", domain: "michaelpage.co.uk", country: "GB"}
+  - {name: "Robert Walters UK", domain: "robertwalters.co.uk", country: "GB"}
+  - {name: "Harvey Nash", domain: "harveynash.com", country: "GB"}
+  - {name: "Computer Futures", domain: "computerfutures.com", country: "GB"}
+  - {name: "Nigel Frank International", domain: "nigelfrank.com", country: "GB"}
+  - {name: "Jefferson Frank", domain: "jeffersonfrank.com", country: "GB"}
+  - {name: "Morgan McKinley", domain: "morganmckinley.com", country: "GB"}
+  # Germany
+  - {name: "Hays Germany", domain: "hays.de", country: "DE"}
+  - {name: "Michael Page Germany", domain: "michaelpage.de", country: "DE"}
+  - {name: "Robert Walters Germany", domain: "robertwalters.de", country: "DE"}
+  # Netherlands
+  - {name: "Hays Netherlands", domain: "hays.nl", country: "NL"}
+  - {name: "Michael Page Netherlands", domain: "michaelpage.nl", country: "NL"}
+  - {name: "Robert Walters Netherlands", domain: "robertwalters.nl", country: "NL"}
+  # Ireland
+  - {name: "Hays Ireland", domain: "hays.ie", country: "IE"}
+  - {name: "Michael Page Ireland", domain: "michaelpage.ie", country: "IE"}
+  - {name: "Cpl", domain: "cpl.com", country: "IE"}
+  # Singapore
+  - {name: "Hays Singapore", domain: "hays.com.sg", country: "SG"}
+  - {name: "Michael Page Singapore", domain: "michaelpage.com.sg", country: "SG"}
+  - {name: "Robert Walters Singapore", domain: "robertwalters.com.sg", country: "SG"}
+  - {name: "Robert Half Singapore", domain: "roberthalf.com.sg", country: "SG"}

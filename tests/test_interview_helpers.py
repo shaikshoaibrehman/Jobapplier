@@ -84,3 +84,18 @@ def test_real_agencies_file_loads():
     agencies.cache_clear()
     entries = agencies()
     assert entries and all(a["domain"] and a["country"] for a in entries)
+
+
+def test_agency_email_names_its_country(prof):
+    subject, body = composer.agency_template(prof, "Hays Germany", "3+ years", "DE")
+    assert "Germany" in subject and "clients in Germany" in body
+    subject, body = composer.agency_template(prof, "Cooper Fitch", "3+ years", "AE")
+    assert "the Gulf" in body
+
+
+def test_agency_list_covers_europe_and_singapore():
+    from src.config import agencies
+
+    agencies.cache_clear()
+    countries = {a["country"] for a in agencies()}
+    assert {"AE", "GB", "DE", "NL", "IE", "SG"} <= countries

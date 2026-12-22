@@ -220,7 +220,8 @@ class Outreach:
         years_text = self.tailor.base(None).years_text
         roles = json.loads(d.roles) if d else []
         return await composer.compose(self.llm, self.prof, contact.company, d.about if d else "", roles, years_text,
-                                      self.oc.use_llm, agency=bool(d and d.agency))
+                                      self.oc.use_llm, agency=bool(d and d.agency),
+                                      country=d.country if d else None)
 
     def can_send_now(self) -> tuple[bool, str]:
         if self.sent_today() >= self.oc.max_per_day:

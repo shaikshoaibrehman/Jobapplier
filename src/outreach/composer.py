@@ -35,25 +35,32 @@ def template(prof: Profile, company: str, roles: list[str], years_text: str) -> 
     return f"{role} – {prof.name} – open to relocation"[:90], _finish(body, prof)
 
 
-def agency_template(prof: Profile, agency: str, years_text: str) -> tuple[str, str]:
+AGENCY_REGION = {"AE": "the Gulf", "SA": "the Gulf", "QA": "the Gulf", "KW": "the Gulf", "OM": "the Gulf",
+                 "BH": "the Gulf", "GB": "the UK", "DE": "Germany", "NL": "the Netherlands", "IE": "Ireland",
+                 "SG": "Singapore"}
+
+
+def agency_template(prof: Profile, agency: str, years_text: str, country: str | None = None) -> tuple[str, str]:
+    region = AGENCY_REGION.get((country or "").upper(), "the Gulf" if not country else "your market")
     roles = ", ".join(prof.target_titles[:3]) or prof.headline or "Python Backend Engineer"
     visa = prof.visa_note or "I am based in India and would need visa sponsorship to relocate."
     skills = ", ".join(prof.skills[:8])
     body = (
         f"Dear {agency} Team,\n\n"
         f"I'm a {prof.headline.split('|')[0].strip() or 'software engineer'} with {years_text} of experience "
-        f"({skills}), looking for {roles} roles with your clients in the Gulf. {prof.summary.strip()}\n\n"
+        f"({skills}), looking for {roles} roles with your clients in {region}. {prof.summary.strip()}\n\n"
         f"{visa} I'm available on {prof.notice_period} notice and open to relocating. My resume is attached; "
         f"I'd be glad to be considered for any suitable openings."
     )
     first_role = prof.target_titles[0] if prof.target_titles else "Python Backend Engineer"
-    return f"CV: {first_role} – {years_text} – open to relocate to the Gulf"[:110], _finish(body, prof)
+    return f"CV: {first_role} – {years_text} – open to relocate to {region}"[:110], _finish(body, prof)
 
 
 async def compose(llm: OllamaClient | None, prof: Profile, company: str, about: str, roles: list[str],
-                  years_text: str, use_llm: bool, agency: bool = False) -> tuple[str, str]:
+                  years_text: str, use_llm: bool, agency: bool = False,
+                  country: str | None = None) -> tuple[str, str]:
     if agency:  # agencies want a clear, standard CV submission, not a company-specific pitch
-        return agency_template(prof, company, years_text)
+        return agency_template(prof, company, years_text, country)
     if use_llm and llm:
         try:
             data = await llm.json(prompts.OUTREACH_SYSTEM, prompts.OUTREACH_PROMPT.format(
