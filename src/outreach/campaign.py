@@ -203,6 +203,8 @@ class Outreach:
                 continue
             if c.kind == "named" and not self.oc.named_contacts:
                 continue
+            if not self.in_send_window(c.country):
+                continue  # wait for their morning
             picked.append(c)
             seen_domains.add(c.domain)
             if len(picked) >= n:
@@ -214,7 +216,8 @@ class Outreach:
             return None
         C = db.OutreachContact
         due = db.utcnow() - dt.timedelta(days=self.oc.followup_days)
-        return C.select().where(C.status == "sent", C.sent_at <= due).order_by(C.sent_at.asc()).first()
+        return next((c for c in C.select().where(C.status == "sent", C.sent_at <= due).order_by(C.sent_at.asc())
+                     .limit(50) if self.in_send_window(c.country)), None)
 
     async def _compose(self, contact: db.OutreachContact, d: db.OutreachDomain | None) -> tuple[str, str]:
         years_text = self.tailor.base(None).years_text
@@ -222,6 +225,22 @@ class Outreach:
         return await composer.compose(self.llm, self.prof, contact.company, d.about if d else "", roles, years_text,
                                       self.oc.use_llm, agency=bool(d and d.agency),
                                       country=d.country if d else None)
+
+    def in_send_window(self, country: str | None, now: dt.datetime | None = None) -> bool:
+        """Cold emails land at the top of the inbox in the recipient's morning."""
+        from zoneinfo import ZoneInfo
+
+        from src.applying.orchestrator import COUNTRY_ZONES
+
+        zone = COUNTRY_ZONES.get((country or "").upper())
+        if not self.oc.send_window or not zone:
+            return True
+        try:
+            start, end = (dt.time.fromisoformat(t.strip()) for t in self.oc.send_window.split("-"))
+        except ValueError:
+            return True
+        local = (now or dt.datetime.now(dt.timezone.utc)).astimezone(ZoneInfo(zone)).time()
+        return start <= local < end
 
     def can_send_now(self) -> tuple[bool, str]:
         if self.sent_today() >= self.oc.max_per_day:

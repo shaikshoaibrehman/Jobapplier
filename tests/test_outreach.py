@@ -39,7 +39,7 @@ class NoLLM:
 
 
 def _outreach(prof, **overrides):
-    cfg = AppConfig.model_validate({"outreach": {"use_llm": False, "web_search": False, **overrides},
+    cfg = AppConfig.model_validate({"outreach": {"use_llm": False, "web_search": False, "send_window": "", **overrides},
                                     "tailoring": {"generate_pdf": False}})
     notifier = FakeNotifier()
     return campaign.Outreach(cfg, prof, None, NoLLM(), notifier, ResumeTailor(NoLLM(), prof, cfg.tailoring)), notifier
@@ -442,3 +442,13 @@ def test_referral_respects_cap_relevance_and_switch(memdb, prof, monkeypatch, tm
     job.relevance = 0.9
     db.set_switch("coldemail", False)
     assert asyncio.run(o.referral_for_job(job)) is None and not sent
+
+
+def test_cold_email_waits_for_recipient_morning(memdb, prof):
+    o, _ = _outreach(prof, send_window="09:00-11:30")
+    utc = dt.timezone.utc
+    assert o.in_send_window("DE", dt.datetime(2026, 12, 22, 9, 0, tzinfo=utc))  # 10:00 Berlin
+    assert not o.in_send_window("DE", dt.datetime(2026, 12, 22, 16, 0, tzinfo=utc))  # 17:00 Berlin
+    assert o.in_send_window(None) and o.in_send_window("ZZ")  # unknown country: any time
+    o.oc.send_window = ""
+    assert o.in_send_window("DE", dt.datetime(2026, 12, 22, 16, 0, tzinfo=utc))

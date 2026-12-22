@@ -75,7 +75,7 @@ class Notifier:
 
 
 def _outreach(prof, llm, monkeypatch, tmp_path, messages):
-    cfg = AppConfig.model_validate({"outreach": {"use_llm": False, "web_search": False},
+    cfg = AppConfig.model_validate({"outreach": {"use_llm": False, "web_search": False, "send_window": ""},
                                     "tailoring": {"generate_pdf": False}})
     o = campaign.Outreach(cfg, prof, None, llm, Notifier(), ResumeTailor(DownLLM(), prof, TailorCfg()))
     o.secrets = type("S", (), {"gmail_address": "me@gmail.com", "gmail_app_password": "abcdefghijklmnop"})()

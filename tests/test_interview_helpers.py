@@ -67,7 +67,7 @@ def test_agencies_are_outreach_targets_with_agency_email(memdb, prof, monkeypatc
         return finder.ScanResult(emails=[finder.FoundEmail(f"cv@{domain}", "role", f"https://{domain}/contact")])
 
     monkeypatch.setattr(campaign.finder, "scan_domain", fake_scan)
-    cfg = AppConfig.model_validate({"outreach": {"use_llm": False, "web_search": False},
+    cfg = AppConfig.model_validate({"outreach": {"use_llm": False, "web_search": False, "send_window": ""},
                                     "tailoring": {"generate_pdf": False}})
     o = campaign.Outreach(cfg, prof, None, NoLLM(), None, ResumeTailor(NoLLM(), prof, TailorCfg()))
     report = asyncio.run(o.cycle(dry_run=True))

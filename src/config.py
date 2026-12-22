@@ -144,6 +144,7 @@ class OutreachCfg(BaseModel):
     web_search: bool = True
     domains_per_cycle: int = 10
     named_contacts: bool = True
+    send_window: str = "09:00-11:30"  # local time in the recipient's country; "" = any time
     referrals: bool = True  # after applying to a strong match, email that company's published recruiting contact
     referral_min_relevance: float = 0.6
     exclude_countries: list[str] = ["IN"]
