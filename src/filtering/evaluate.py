@@ -4,6 +4,9 @@ from dataclasses import dataclass
 
 from src.config import AppConfig, Profile
 from src.filtering.location import detect_country, is_remote
+
+# Sources whose remote jobs are checked to be open to worldwide / APAC / India candidates.
+REMOTE_FRIENDLY = {"himalayas", "weworkremotely", "workingnomads", "hn_hiring"}
 from src.filtering.relevance import fingerprint, must_apply_term, relevance, required_years, role_key
 from src.filtering.visa import VisaDetector, VisaResult
 from src.models import JobListing
@@ -45,11 +48,13 @@ def evaluate(listing: JobListing, cfg: AppConfig, prof: Profile, visa: VisaDetec
         reason = f"excluded country {country}"
     elif phrase := next((p for p in cfg.search.exclude_phrases if p.lower() in low), None):
         reason = f"excluded phrase '{phrase}'"
-    elif remote and not cfg.search.include_remote_worldwide and not country:
+    elif remote and not cfg.search.include_remote_worldwide and not country \
+            and listing.source not in REMOTE_FRIENDLY:
         reason = "remote (no relocation)"
     elif visa_result.status == "no":
         reason = "no visa sponsorship"
-    elif cfg.filters.require_visa and visa_result.confidence < cfg.filters.visa_min_confidence:
+    elif cfg.filters.require_visa and visa_result.confidence < cfg.filters.visa_min_confidence \
+            and not (remote and listing.source in REMOTE_FRIENDLY):  # worldwide remote: no visa needed
         reason = f"visa confidence {visa_result.confidence:.2f} below threshold"
     elif score < cfg.filters.min_relevance:
         reason = f"relevance {score:.2f} below threshold"
