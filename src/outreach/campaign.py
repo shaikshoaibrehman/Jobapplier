@@ -11,6 +11,7 @@ import json
 import logging
 import smtplib
 from dataclasses import dataclass, field
+from html import escape
 from pathlib import Path
 
 import httpx
@@ -19,7 +20,7 @@ from src import db
 from src.applying import email_apply
 from src.config import CONFIG_DIR, ROOT, AppConfig, Profile, Secrets, agencies
 from src.filtering.sponsor_registers import normalize_company
-from src.outreach import composer, domains, finder, mailbox
+from src.outreach import composer, domains, finder, mailbox, responder
 from src.tailoring import docx_builder
 from src.utils import USER_AGENT, safe_filename
 
@@ -82,6 +83,14 @@ class Outreach:
         return max(times) if times else None
 
     # ---------- cycle ----------
+    async def inbox(self) -> OutreachReport:
+        """Inbox pass only (bounces, replies, automatic answers) - runs even while cold emails are off, so replies
+        to emailed job applications are still answered."""
+        report = OutreachReport()
+        if self.secrets and self.secrets.gmail_app_password:
+            await self._check_mailbox(report)
+        return report
+
     async def cycle(self, dry_run: bool = False) -> OutreachReport:
         report = OutreachReport()
         if not self.oc.enabled:
@@ -334,14 +343,27 @@ class Outreach:
 
     # ---------- inbox ----------
     async def _check_mailbox(self, report: OutreachReport) -> None:
-        C = db.OutreachContact
+        C, A = db.OutreachContact, db.Application
         waiting = list(C.select().where(C.status.in_(("sent", "followed_up"))))
-        if not waiting:
+        talking = list(C.select().where(C.status == "replied", C.auto_reply_count < responder.MAX_AUTO_REPLIES))
+        emailed_apps = A.select().where(A.method == "email", A.status == "submitted", A.confirmation.is_null(False),
+                                        A.created_at >= db.utcnow() - dt.timedelta(days=60)).exists()
+        if not (waiting or talking or emailed_apps):
             return
         try:
             messages = await asyncio.to_thread(mailbox.fetch, self.secrets)
         except Exception as exc:
             log.warning("Gmail inbox check failed: %s", exc)
+            return
+        if emailed_apps:
+            await self._answer_application_replies(messages)
+        if talking:  # follow-up messages in threads we already answered
+            later = mailbox.classify(messages, {c.email for c in talking})
+            for sender, reply in later.replies.items():
+                c = next((t for t in talking if t.email == sender), None)
+                if c and sender not in later.opted_out:
+                    await self._auto_reply(c, sender, reply)
+        if not waiting:
             return
         events = mailbox.classify(messages, {c.email for c in waiting})
         by_domain: dict[str, list[db.OutreachContact]] = {}
@@ -365,6 +387,78 @@ class Outreach:
                 _block_domain(c.domain)
             report.replies.append((c, sender, text))
             await self.notifier.outreach_reply(c, sender, text, opted)
+            if not opted:
+                await self._auto_reply(c, sender, text)
+
+    # ---------- automatic answers to HR replies ----------
+    @staticmethod
+    def _fresh_unhandled(reply) -> bool:
+        """Answer each incoming email once, and only recent ones (never old mail found on first run)."""
+        mid = getattr(reply, "message_id", "")
+        if not mid or db.get_setting(f"handled_reply:{mid}"):
+            return False
+        received = getattr(reply, "received", None)
+        return received is None or db.utcnow() - received < dt.timedelta(hours=48)
+
+    async def _respond(self, company: str, sender: str, reply, attachment_factory) -> str:
+        """Classify + answer one HR email. Returns the category ("" if skipped)."""
+        if not self._fresh_unhandled(reply):
+            return ""
+        db.set_setting(f"handled_reply:{reply.message_id}", db.utcnow().isoformat())
+        category, body = await responder.classify_and_reply(self.llm, self.prof, str(reply), company)
+        if body is None:
+            await self.notifier.text(f"⚠️ <b>HR reply needs you</b> ({escape(category)})\n🏢 {escape(company)}\n"
+                                     f"👤 {escape(sender)}\n💬 {escape(str(reply)[:600])}")
+            return category
+        attachment = await attachment_factory() if category == "wants_info" else None
+        try:
+            await email_apply.send(self.secrets, sender, responder.reply_subject(reply.subject), body, attachment,
+                                   reply.message_id)
+        except Exception as exc:
+            log.warning("Auto-reply to %s failed: %s", sender, exc)
+            await self.notifier.text(f"⚠️ Could not auto-reply to {escape(company)} ({escape(sender)}): "
+                                     f"{escape(str(exc)[:200])}")
+            return category
+        log.info("Auto-replied to %s at %s (%s)", sender, company, category)
+        await self.notifier.text(f"🤖 <b>Auto-replied to HR</b> ({escape(category)})\n🏢 {escape(company)}\n"
+                                 f"👤 {escape(sender)}\n💬 They wrote: {escape(str(reply)[:300])}\n"
+                                 f"✉️ Sent: {escape(body[:400])}")
+        return category
+
+    async def _auto_reply(self, contact: db.OutreachContact, sender: str, reply) -> None:
+        if contact.auto_reply_count >= responder.MAX_AUTO_REPLIES:
+            return
+        category = await self._respond(contact.company, sender, reply, self.default_resume)
+        if category in responder.SAFE:
+            contact.auto_reply_count += 1
+            contact.save()
+
+    async def _answer_application_replies(self, messages) -> None:
+        """Replies to emailed job applications, matched by thread (In-Reply-To/References = our Message-ID)."""
+        A = db.Application
+        apps = list(A.select().where(A.method == "email", A.status == "submitted", A.confirmation.is_null(False),
+                                     A.created_at >= db.utcnow() - dt.timedelta(days=60)))
+        for msg in messages:
+            refs = f"{msg.get('In-Reply-To', '')} {msg.get('References', '')}"
+            app = next((a for a in apps if a.confirmation and a.confirmation.strip() in refs), None)
+            if not app:
+                continue
+            sender = mailbox.parseaddr(str(msg.get("From", "")))[1].lower()
+            reply = mailbox.Reply.from_message(msg, mailbox.reply_text(mailbox._text(msg)))
+            count_key = f"autoreply_count:app:{app.id}"
+            if int(db.get_setting(count_key, "0")) >= responder.MAX_AUTO_REPLIES:
+                continue
+
+            async def tailored(app=app):
+                rv = app.resume
+                return Path(rv.best_path) if rv and Path(rv.best_path).exists() else await self.default_resume()
+
+            category = await self._respond(app.company or app.job.company, sender, reply, tailored)
+            if category == "interview":
+                app.got_interview = True
+                app.save()
+            if category in responder.SAFE:
+                db.set_setting(count_key, str(int(db.get_setting(count_key, "0")) + 1))
 
 
 def opt_out(target: str) -> int:

@@ -95,7 +95,11 @@ class Agent:
         return sent
 
     async def outreach_cycle(self, dry_run: bool = False, force: bool = False) -> OutreachReport | None:
-        if ((db.is_paused() or not db.switch_on("coldemail")) and not force) or self.outreach_lock.locked():
+        if self.outreach_lock.locked() or (db.is_paused() and not force):
+            return None
+        if not db.switch_on("coldemail") and not force:
+            async with self.outreach_lock:  # cold emails off: still read the inbox and answer HR replies
+                await self.outreach.inbox()
             return None
         async with self.outreach_lock:
             report = await self.outreach.cycle(dry_run=dry_run)

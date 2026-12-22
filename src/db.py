@@ -100,6 +100,7 @@ class Application(Base):
     body = TextField(null=True)
     confirmation = TextField(null=True)
     error = TextField(null=True)
+    got_interview = BooleanField(default=False)  # set when the company proposes an interview
     screenshot_path = TextField(null=True)
     created_at = DateTimeField(default=utcnow, index=True)
 
@@ -160,6 +161,7 @@ class OutreachContact(Base):
     sent_at = DateTimeField(null=True)
     followup_at = DateTimeField(null=True)
     error = TextField(null=True)
+    auto_reply_count = IntegerField(default=0)  # automatic answers to their replies (max 2)
     found_at = DateTimeField(default=utcnow)
 
 

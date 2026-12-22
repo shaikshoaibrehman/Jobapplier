@@ -19,11 +19,36 @@ _OPT_OUT = re.compile(r"^\W*(no|nope|stop|unsubscribe|remove me|not interested|p
 _BOUNCE_FROM = re.compile(r"mailer-daemon|postmaster|mail delivery", re.I)
 
 
+class Reply(str):
+    """Reply text (first lines, quotes removed) plus the headers needed to answer it in the same thread."""
+    message_id: str = ""
+    subject: str = ""
+    refs: str = ""  # In-Reply-To + References of the incoming mail (to match it to what we sent)
+    received: dt.datetime | None = None  # UTC, naive
+
+    @classmethod
+    def from_message(cls, msg: email.message.Message, text: str) -> "Reply":
+        reply = cls(text)
+        reply.message_id = (msg.get("Message-ID") or "").strip()
+        reply.subject = str(make_header(decode_header(msg.get("Subject", "")))).strip()
+        reply.refs = f"{msg.get('In-Reply-To', '')} {msg.get('References', '')}"
+        try:
+            reply.received = email.utils.parsedate_to_datetime(msg["Date"]).astimezone(dt.timezone.utc) \
+                .replace(tzinfo=None) if msg.get("Date") else None
+        except (TypeError, ValueError):
+            reply.received = None
+        return reply
+
+
 @dataclass
 class MailboxEvents:
     bounced: set[str] = field(default_factory=set)
-    replies: dict[str, str] = field(default_factory=dict)  # sender email -> first lines
+    replies: dict[str, Reply] = field(default_factory=dict)  # sender email -> reply (str with headers)
     opted_out: set[str] = field(default_factory=set)  # sender emails
+
+
+def reply_text(body: str) -> str:
+    return "\n".join(line for line in body.splitlines() if not line.startswith(">"))[:1500].strip()
 
 
 def _text(msg: email.message.Message) -> str:
@@ -47,7 +72,7 @@ def classify(messages: list[email.message.Message], sent_to: set[str]) -> Mailbo
             events.bounced |= {a for a in sent_to if a in body.lower()}
             continue
         if sender in sent_to or base_domain(sender.rsplit("@", 1)[-1]) in sent_domains:
-            reply = "\n".join(line for line in body.splitlines() if not line.startswith(">"))[:500].strip()
+            reply = Reply.from_message(msg, reply_text(body))
             events.replies[sender] = reply
             if _OPT_OUT.search(reply):
                 events.opted_out.add(sender)

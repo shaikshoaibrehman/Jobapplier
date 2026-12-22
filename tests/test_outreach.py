@@ -281,12 +281,16 @@ def test_coldemail_off_skips_outreach_cycle(memdb, prof):
             ran.append(1)
             return campaign.OutreachReport()
 
+        async def inbox(self):
+            ran.append("inbox")
+            return campaign.OutreachReport()
+
     agent.outreach = FakeOutreach()
     db.set_switch("coldemail", False)
-    assert asyncio.run(agent.outreach_cycle()) is None and not ran
+    assert asyncio.run(agent.outreach_cycle()) is None and ran == ["inbox"]  # inbox still read
     db.set_switch("coldemail", True)
     asyncio.run(agent.outreach_cycle())
-    assert ran == [1]
+    assert ran == ["inbox", 1]
 
 
 def test_applyemail_off_hands_email_jobs_to_you(memdb, prof, answers, monkeypatch):
