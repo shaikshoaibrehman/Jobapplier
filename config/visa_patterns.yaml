@@ -62,6 +62,18 @@ negative:
   - "relocation not provided"
   - "local candidates only"
   - "eu citizens only"
+  - "eu passport"
+  - "eu citizenship required"
+  - "eu citizenship is required"
+  - "must hold an eu passport"
+  - "already have the right to work"
+  - "existing right to work"
+  - "valid work permit is required"
+  - "must have a valid work permit"
+  - "we do not offer visa"
+  - "we are unable to offer visa"
+  - "no visa support"
+  - "not offering sponsorship"
 
 # Negative only in these countries (clearance there normally requires citizenship).
 negative_by_country:

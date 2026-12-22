@@ -410,3 +410,13 @@ def test_apply_window_per_country(memdb, prof, answers):
     assert orch.in_apply_window(de, dt.datetime(2026, 12, 22, 8, 30, tzinfo=utc))  # 09:30 Berlin
     assert not orch.in_apply_window(de, dt.datetime(2026, 12, 22, 14, 0, tzinfo=utc))  # 15:00 Berlin
     assert orch.in_apply_window(ae, dt.datetime(2026, 12, 22, 14, 0, tzinfo=utc))  # default: no window
+
+
+def test_extra_no_sponsorship_phrases():
+    from src.config import visa_patterns
+    from src.filtering.visa import VisaDetector
+
+    visa = VisaDetector(visa_patterns())
+    for text in ("Applicants must hold an EU passport.", "Candidates must already have the right to work in the UK.",
+                 "A valid work permit is required for this role.", "We do not offer visa sponsorship."):
+        assert visa.detect(text.lower(), "DE", "Acme").status == "no", text
