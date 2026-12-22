@@ -74,3 +74,21 @@ CANDIDATE PROFILE: {profile}
 Return JSON: {{"answer": str}}. For choice fields, the answer must be exactly one of the options.
 For free text, 1-4 sentences. If the question cannot be answered from the profile, return {{"answer": ""}}.
 """
+
+
+COVER_SYSTEM = "You write short, specific cover letters. You never invent facts. Return strict JSON only."
+COVER_PROMPT = """Write a cover letter for this job, 3 short paragraphs, 120-200 words, plain text.
+Paragraph 1: why this role at this company (use the job description, no clichés).
+Paragraph 2: two technical strengths that match the job, each with one concrete example from the candidate's
+experience below. Use only facts given; never invent employers, numbers, dates or skills.
+Paragraph 3: based in India, open to relocation, notice period, needs visa sponsorship (use visa_note wording).
+Start with "Dear Hiring Team," and do not sign (a signature is added).
+Return JSON: {{"cover_letter": str}}
+
+JOB: {title} at {company}
+DESCRIPTION:
+{description}
+
+CANDIDATE FACTS:
+{facts}
+"""

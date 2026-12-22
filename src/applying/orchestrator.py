@@ -178,7 +178,8 @@ class ApplyOrchestrator:
     def _answerer(self, job: db.Job, resume: db.ResumeVersion) -> Answerer:
         adj = json.loads(resume.experience_adjustment or "{}")
         return Answerer(self.prof, self.answers, self.llm, self.cfg.apply.llm_free_text_answers, job.title,
-                        job.company, str(adj.get("stated") or ""), guess=self.cfg.apply.guess_unanswered)
+                        job.company, str(adj.get("stated") or ""), guess=self.cfg.apply.guess_unanswered,
+                        cover_letter=resume.cover_letter)
 
     async def _security_code(self, ats: str, submitted_at: dt.datetime) -> str | None:
         """Poll Gmail for the security code the ATS just emailed (Greenhouse); up to ~2 minutes."""
@@ -231,7 +232,7 @@ class ApplyOrchestrator:
                 return f"deferred (domain cap @{domain})"
         adj = json.loads(resume.experience_adjustment or "{}")
         subject, body = await email_apply.compose(self.llm, self.prof, job, str(adj.get("stated") or ""),
-                                                  email_apply.keywords_of(resume))
+                                                  email_apply.keywords_of(resume), cover_letter=resume.cover_letter)
         if dry_run:
             log.info("[dry-run] Would email %s\nSubject: %s\n\n%s", res.email, subject, body)
             job.set_status("queued", "dry run")

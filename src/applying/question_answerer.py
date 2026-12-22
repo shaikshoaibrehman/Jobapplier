@@ -44,6 +44,11 @@ def _clean_label(label: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[*✱]", "", label)).strip()
 
 
+_COVER_Q = re.compile(r"cover letter|why (do you want|are you interested|this (role|position|company))|"
+                      r"why (should we|would you like)|motivation|tell us (about yourself|why)|additional information",
+                      re.I)
+
+
 def norm_question(label: str) -> str:
     """Key for remembered answers. 80 chars matches how unanswered questions are reported."""
     return _clean_label(label).lower().rstrip("?:. ")[:80]
@@ -95,11 +100,13 @@ def best_option(answer: str, options: list[str]) -> str | None:
 
 class Answerer:
     def __init__(self, prof: Profile, answers: Answers, llm: OllamaClient | None, use_llm: bool,
-                 job_title: str = "", company: str = "", years_text: str = "", guess: bool = False):
+                 job_title: str = "", company: str = "", years_text: str = "", guess: bool = False,
+                 cover_letter: str | None = None):
         self.prof, self.answers, self.llm, self.use_llm = prof, answers, llm, use_llm
         self.job_title, self.company = job_title, company
         self.learned = _load_learned()
         self.guess = guess
+        self.cover_letter = cover_letter
         role = prof.current_role
         edu = prof.education[0] if prof.education else None
         country = prof.location.split(",")[-1].strip() if prof.location else ""
@@ -157,6 +164,8 @@ class Answerer:
                 return chosen
         if not options and kind in ("text", "long text") and self.prof.visa_note and _WORK_AUTH.search(label):
             return self.prof.visa_note
+        if self.cover_letter and not options and kind in ("text", "long text") and _COVER_Q.search(label):
+            return self.cover_letter
         if language := _language_question(label):
             return self.language_answer(language, options)
         static = self.static(label)

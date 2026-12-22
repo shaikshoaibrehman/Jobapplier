@@ -82,6 +82,7 @@ class ResumeVersion(Base):
     changes = TextField(default="[]")
     experience_adjustment = TextField(default="{}")
     model = CharField(default="")
+    cover_letter = TextField(null=True)
     created_at = DateTimeField(default=utcnow)
 
     @property

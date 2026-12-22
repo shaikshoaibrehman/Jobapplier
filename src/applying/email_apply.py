@@ -42,9 +42,12 @@ def detect_apply_email(description: str, extra: list[str] | None = None) -> str 
     return max(candidates, key=lambda c: c[0])[1] if candidates else None
 
 
-async def compose(llm: OllamaClient, prof: Profile, job, years_text: str, keywords: list[str]) -> tuple[str, str]:
+async def compose(llm: OllamaClient, prof: Profile, job, years_text: str, keywords: list[str],
+                  cover_letter: str | None = None) -> tuple[str, str]:
     signature = "\n".join(filter(None, [prof.name, prof.phone, prof.email, prof.linkedin]))
     footer = f"\n\n{prof.visa_note.strip()}" if prof.visa_note.strip() else ""
+    if cover_letter:  # the job's cover letter already covers role, strengths, relocation and visa
+        return f"Application for {job.title} – {prof.name}", f"{cover_letter.strip()}\n\nKind regards,\n{signature}"
     try:
         data = await llm.json(prompts.EMAIL_SYSTEM, prompts.EMAIL_PROMPT.format(
             location=prof.location, title=job.title, company=job.company, job_location=job.location_raw,

@@ -203,3 +203,42 @@ def test_questions_not_sent_to_telegram_by_default(memdb, prof, answers):
     orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, Notifier())
     asyncio.run(orch._manual(job, None, "failed", "u", dry_run=False, questions=["Country*"]))
     assert asked == [] and db.Job.get_by_id(job.id).status == "manual_pending"
+
+
+# ---------- cover letters ----------
+def test_cover_letter_generated_and_used(memdb, prof, answers):
+    from src.applying import email_apply
+    from src.config import TailorCfg
+    from src.tailoring.tailor import ResumeTailor
+
+    letter = "Dear Hiring Team,\n\n" + "I build Python services with FastAPI and PostgreSQL. " * 8
+
+    class LLM:
+        model = "fake"
+
+        async def json(self, system, prompt):
+            assert "never invent" in prompt.lower() or "never invent" in system.lower()
+            return {"cover_letter": letter}
+
+    t = ResumeTailor(LLM(), prof, TailorCfg())
+    assert asyncio.run(t.cover_letter("Backend Engineer", "Acme", "Python APIs", "3+ years")) == letter.strip()
+    a = Answerer(prof, answers, None, False, cover_letter=letter)
+    assert asyncio.run(a.answer("Cover Letter", "long text", [], False)) == letter
+    assert asyncio.run(a.answer("Why do you want to join Acme?*", "long text", [], True)) == letter
+    job = db.Job.create(source="x", fingerprint="c", url="u", title="Backend Engineer", company="Acme")
+    subject, body = asyncio.run(email_apply.compose(None, prof, job, "3+ years", [], cover_letter=letter))
+    assert body.startswith("Dear Hiring Team") and prof.name in body and "Backend Engineer" in subject
+
+
+def test_cover_letter_skipped_without_ai(prof):
+    from src.config import TailorCfg
+    from src.llm.ollama_client import LLMError
+    from src.tailoring.tailor import ResumeTailor
+
+    class Down:
+        model = "x"
+
+        async def json(self, *a, **k):
+            raise LLMError("offline")
+
+    assert asyncio.run(ResumeTailor(Down(), prof, TailorCfg()).cover_letter("T", "C", "d", "3 years")) is None

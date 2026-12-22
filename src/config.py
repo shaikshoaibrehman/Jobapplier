@@ -105,6 +105,7 @@ class TailorCfg(BaseModel):
     experience_round_up: int = 1
     generate_pdf: bool = True
     max_skills: int = 20
+    cover_letter: bool = True  # AI cover letter per job (forms' cover-letter fields, email body)
 
 
 class SchedulerCfg(BaseModel):

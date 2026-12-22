@@ -40,6 +40,25 @@ class ResumeTailor:
             roles=[r.model_copy() for r in self.prof.experience], experience_adjustment=adj, years_text=text,
         )
 
+    async def cover_letter(self, title: str, company: str, description: str, years_text: str) -> str | None:
+        """Short 3-paragraph cover letter from profile facts only; None when the AI is unavailable."""
+        facts = {
+            "name": self.prof.name, "headline": self.prof.headline, "years": years_text, "summary": self.prof.summary,
+            "skills": self.prof.skills[:20], "location": self.prof.location, "notice_period": self.prof.notice_period,
+            "visa_note": self.prof.visa_note,
+            "experience": [{"title": r.title, "company": r.company, "bullets": r.bullets[:4]}
+                           for r in self.prof.experience[:3]],
+        }
+        try:
+            data = await self.llm.json(prompts.COVER_SYSTEM, prompts.COVER_PROMPT.format(
+                title=title, company=company, description=compact_text(description or "")[:2500],
+                facts=json.dumps(facts)[:3500]))
+        except LLMError as exc:
+            log.info("Cover letter skipped: %s", exc)
+            return None
+        text = str(data.get("cover_letter") or "").strip()
+        return text if 300 <= len(text) <= 2000 else None
+
     async def tailor(self, title: str, company: str, description: str, required_years: int | None) -> TailoredResume:
         result = self.base(required_years)
         try:
@@ -118,9 +137,11 @@ async def prepare_resume(job: db.Job, tailor: ResumeTailor, generate_pdf: bool) 
     docx_path = RESUME_DIR / f"{stem}.docx"
     docx_builder.build(tailored, tailor.prof, docx_path)
     pdf_path = await asyncio.to_thread(docx_builder.to_pdf, docx_path) if generate_pdf else None
+    cover = await tailor.cover_letter(job.title, job.company, job.description or "", tailored.years_text) \
+        if tailor.cfg.cover_letter and tailored.used_llm else None
     return db.ResumeVersion.create(
         job=job, docx_path=str(docx_path), pdf_path=str(pdf_path) if pdf_path else None,
         keywords_added=json.dumps(tailored.keywords_added), changes=json.dumps(tailored.changes),
         experience_adjustment=json.dumps(tailored.experience_adjustment),
-        model=tailor.llm.model if tailored.used_llm else "base",
+        model=tailor.llm.model if tailored.used_llm else "base", cover_letter=cover,
     )
