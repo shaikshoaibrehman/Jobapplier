@@ -453,6 +453,7 @@ class Outreach:
                 rv = app.resume
                 return Path(rv.best_path) if rv and Path(rv.best_path).exists() else await self.default_resume()
 
+            db.set_setting(f"app_replied:{app.id}", db.utcnow().isoformat())  # no follow-up needed any more
             category = await self._respond(app.company or app.job.company, sender, reply, tailored)
             if category == "interview":
                 app.got_interview = True

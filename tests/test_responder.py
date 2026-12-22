@@ -136,3 +136,44 @@ def test_old_mail_and_reply_limit(memdb, prof, monkeypatch, tmp_path):
     old = mailbox.Reply("Thanks")
     old.message_id, old.received = "<old@acme.com>", db.utcnow() - dt.timedelta(days=5)
     assert not campaign.Outreach._fresh_unhandled(old)
+
+
+# ---------- follow-ups to emailed applications ----------
+def _follow_setup(memdb, prof, answers, monkeypatch, days_ago):
+    from src.applying import orchestrator as apply_mod
+
+    job = db.Job.create(source="indeed", fingerprint=f"f{days_ago}", url="u", title="Dev", company="Globex",
+                        status="email_sent")
+    app = db.Application.create(job=job, method="email", status="submitted", company="Globex",
+                                confirmation="<ours@gmail.com>", to_email="jobs@globex.com", subject="Application for Dev")
+    db.Application.update(created_at=db.utcnow() - dt.timedelta(days=days_ago)).where(
+        db.Application.id == app.id).execute()
+    secrets = type("S", (), {"gmail_address": "me@gmail.com", "gmail_app_password": "abcdefghijklmnop"})()
+    orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, secrets, None, None)
+    sent = []
+
+    async def fake_send(secrets, to, subject, body, attachment, in_reply_to=None):
+        sent.append((to, subject, in_reply_to))
+        return "<f@gmail.com>"
+
+    monkeypatch.setattr(apply_mod.email_apply, "send", fake_send)
+    return orch, job, app, sent
+
+
+def test_follow_up_after_8_days_once(memdb, prof, answers, monkeypatch):
+    orch, job, app, sent = _follow_setup(memdb, prof, answers, monkeypatch, 8)
+    assert asyncio.run(orch.follow_up_applications()) == 1
+    assert sent == [("jobs@globex.com", "Re: Application for Dev", "<ours@gmail.com>")]
+    assert db.Job.get_by_id(job.id).follow_up_sent
+    assert asyncio.run(orch.follow_up_applications()) == 0  # never twice
+
+
+def test_no_follow_up_too_early_replied_or_disabled(memdb, prof, answers, monkeypatch):
+    orch, job, app, sent = _follow_setup(memdb, prof, answers, monkeypatch, 2)
+    assert asyncio.run(orch.follow_up_applications()) == 0  # too early
+    db.Application.update(created_at=db.utcnow() - dt.timedelta(days=8)).execute()
+    db.set_setting(f"app_replied:{app.id}", "x")
+    assert asyncio.run(orch.follow_up_applications()) == 0  # they replied
+    db.Setting.delete().execute()
+    orch.cfg.apply.follow_up_enabled = False
+    assert asyncio.run(orch.follow_up_applications()) == 0 and not sent

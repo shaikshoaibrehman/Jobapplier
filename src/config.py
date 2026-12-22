@@ -90,6 +90,7 @@ class ApplyCfg(BaseModel):
     skip_form_after_failures: int = 2
     direct_lookup: bool = True
     guess_unanswered: bool = True  # required questions nothing could answer get a best guess instead of manual
+    follow_up_enabled: bool = True  # one follow-up 7-14 days after an emailed application with no reply
     ask_questions_on_telegram: bool = False  # send unanswered form questions to Telegram (nothing waits for them)
     direct_lookup_web_search: bool = True
     direct_lookup_web_per_cycle: int = 25

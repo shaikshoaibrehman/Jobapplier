@@ -79,7 +79,21 @@ class Agent:
                 log.info("Apply cycle: %s", outcomes)
         if not dry_run and self.cfg.outreach.referrals:
             await self.send_referrals(started)
+        if not dry_run:
+            await self.daily_follow_ups()
         return outcomes
+
+    async def daily_follow_ups(self) -> int:
+        """Follow-ups to emailed applications, checked at most once every 20 hours."""
+        last = db.get_setting("follow_up_checked_at")
+        if last and db.utcnow() - dt.datetime.fromisoformat(last) < dt.timedelta(hours=20):
+            return 0
+        db.set_setting("follow_up_checked_at", db.utcnow().isoformat())
+        try:
+            return await self.applier.follow_up_applications()
+        except Exception as exc:
+            log.warning("Follow-ups failed: %s", exc)
+            return 0
 
     async def send_referrals(self, since) -> int:
         """Recruiter/referral email for strong matches applied to in this batch (counts in the cold-email cap)."""

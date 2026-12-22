@@ -51,6 +51,7 @@ class Job(Base):
     remote = BooleanField(default=False)
     description = TextField(default="")
     posted_at = DateTimeField(null=True)
+    follow_up_sent = BooleanField(default=False)
     found_at = DateTimeField(default=utcnow, index=True)
     visa_status = CharField(default="unknown")
     visa_confidence = FloatField(default=0.0)

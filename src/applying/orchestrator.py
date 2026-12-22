@@ -181,6 +181,39 @@ class ApplyOrchestrator:
                         job.company, str(adj.get("stated") or ""), guess=self.cfg.apply.guess_unanswered,
                         cover_letter=resume.cover_letter)
 
+    async def follow_up_applications(self) -> int:
+        """One short follow-up, in the same thread, to emailed applications sent 7-14 days ago with no reply.
+        Counts in the daily application-email cap."""
+        if not self.cfg.apply.follow_up_enabled or not self.secrets or not self.secrets.gmail_app_password:
+            return 0
+        A, now, sent = db.Application, db.utcnow(), 0
+        due = (A.select(A, db.Job).join(db.Job)
+               .where(A.method == "email", A.status == "submitted", A.confirmation.is_null(False),
+                      A.created_at <= now - dt.timedelta(days=7), A.created_at >= now - dt.timedelta(days=14),
+                      db.Job.follow_up_sent == False, db.Job.status == "email_sent"))  # noqa: E712
+        for app in due:
+            if db.count_applications_since(db.day_start(), method="email") + sent >= self.cfg.apply.email_max_per_day:
+                break
+            job = app.job
+            if db.get_setting(f"app_replied:{app.id}") or not app.to_email:
+                continue
+            subject = f"Re: {app.subject}" if app.subject and not app.subject.lower().startswith("re:") \
+                else (app.subject or f"Application for {job.title}")
+            body = (f"Dear Hiring Team,\n\nI applied for the {job.title} role on {app.created_at:%d %B} and wanted to "
+                    f"follow up. I'm still very interested and happy to share anything else you need, or to have a "
+                    f"short call at your convenience.\n\nKind regards,\n"
+                    + "\n".join(x for x in [self.prof.name, self.prof.phone, self.prof.email, self.prof.linkedin] if x))
+            try:
+                await email_apply.send(self.secrets, app.to_email, subject, body, None, app.confirmation)
+            except Exception as exc:
+                log.info("Follow-up for #%s failed: %s", job.id, exc)
+                continue
+            job.follow_up_sent = True
+            job.save()
+            sent += 1
+            log.info("Follow-up sent to %s for #%s %s @ %s", app.to_email, job.id, job.title, job.company)
+        return sent
+
     async def _security_code(self, ats: str, submitted_at: dt.datetime) -> str | None:
         """Poll Gmail for the security code the ATS just emailed (Greenhouse); up to ~2 minutes."""
         from src.outreach import mailbox
