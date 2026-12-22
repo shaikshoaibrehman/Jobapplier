@@ -92,3 +92,13 @@ def fingerprint(company: str, title: str, country: str | None) -> str:
 
     norm_title = re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
     return hashlib.sha1(f"{normalize_company(company or '')}|{norm_title}|{country or ''}".encode()).hexdigest()
+
+
+OPEN_APPLICATION = re.compile(r"open application|general application|unsolicited application|speculative application|"
+                              r"talent pool|talent community|future opportunit|don.t see (a|the) (role|job)|"
+                              r"initiativbewerbung|open sollicitatie", re.I)
+
+
+def is_open_application(title: str) -> bool:
+    """'Open application' / 'Talent pool' postings: a company's way to receive CVs without a specific opening."""
+    return bool(OPEN_APPLICATION.search(title or ""))

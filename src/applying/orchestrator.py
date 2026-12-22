@@ -14,6 +14,7 @@ from src.applying import email_apply, workday
 from src.applying.ats_appliers import ApplyResult, apply_in_browser
 from src.applying.direct_lookup import DirectLookup
 from src.applying.question_answerer import Answerer
+from src.filtering.relevance import is_open_application
 from src.applying.resolver import Resolution, _ats_resolution, resolve
 from src.ats import AUTO_ATS
 from src.utils import USER_AGENT
@@ -126,6 +127,10 @@ class ApplyOrchestrator:
         if not dry_run and not retry and (why := self._company_capped(job.company)):
             job.set_status("ignored", f"company limit: {why}")
             return "skipped (company limit)"
+        if is_open_application(job.title) and not retry and db.count_applications_since(
+                db.utcnow() - dt.timedelta(days=30), company=job.company):
+            job.set_status("ignored", "open application skipped: already applied to a role there this month")
+            return "skipped (open application, already applied there)"
         if done := self._already_handled(job):
             job.set_status("filtered", f"duplicate: same role already {done.status} as #{done.id}")
             return f"skipped (already handled as #{done.id})"

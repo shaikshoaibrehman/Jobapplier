@@ -431,3 +431,25 @@ def test_new_countries_detected_and_visa_phrases():
         ["LT", "MT", "CY", "EE"]
     visa = VisaDetector(visa_patterns())
     assert visa.detect("we support the key employee initiative application", "MT", "Acme").status != "no"
+
+
+def test_open_application_kept_and_applied_once(memdb, prof, answers):
+    from src.applying import orchestrator as apply_mod
+    from src.config import visa_patterns
+    from src.filtering.evaluate import evaluate
+    from src.filtering.relevance import is_open_application
+    from src.filtering.visa import VisaDetector
+    from src.models import JobListing
+
+    assert is_open_application("Open Application - Engineering") and not is_open_application("Backend Engineer")
+    cfg = AppConfig.model_validate({"search": {"keywords": ["Python Developer"]}})
+    job = JobListing(source="greenhouse", url="u", title="General Application", company="Acme", ats_type="greenhouse",
+                     location="Berlin, Germany", description="We sponsor visas for great engineers.")
+    assert evaluate(job, cfg, prof, VisaDetector(visa_patterns())).status == "queued"
+
+    done = db.Job.create(source="greenhouse", fingerprint="d", url="d", title="Backend Engineer", company="Acme",
+                         status="applied")
+    db.Application.create(job=done, method="ats", status="submitted", company="Acme")
+    open_job = db.Job.create(source="greenhouse", fingerprint="o", url="o", title="Open Application", company="Acme")
+    orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, None)
+    assert asyncio.run(orch.process(open_job)).startswith("skipped (open application")
