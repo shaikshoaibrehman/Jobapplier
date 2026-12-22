@@ -13,7 +13,7 @@
   referral emails after strong applies (`Outreach.referral_for_job`), and `responder.py` (auto-replies to HR on safe
   topics only; interview/salary/offer go to Telegram). Never guess email addresses; one contact per company domain;
   opt-out line in cold emails.
-- Job sources: jobspy sites, ATS boards (`src/sources/ats_boards.py`, incl. Personio), `boards.py` APIs,
+- Job sources: jobspy sites, ATS boards (`src/sources/ats_boards.py`, incl. Personio; Workday applier in `src/applying/workday.py`), `boards.py` APIs,
   `scraped.py` (Naukrigulf, GulfTalent, Wellfound; 3 h cooldown when blocked), `gov_boards.py` (MyCareersFuture,
   Bundesagentur, EURES). New sources must fail soft (log + return []).
 - LLM: `LLM_PROVIDERS` in `.env` = `ollama` (laptop) or `gemini,groq` (server), see `src/llm/providers.py`;
