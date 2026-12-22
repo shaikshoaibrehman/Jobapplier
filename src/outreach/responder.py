@@ -80,3 +80,15 @@ async def classify_and_reply(llm, prof: Profile, text: str, company: str) -> tup
 def reply_subject(subject: str) -> str:
     subject = (subject or "").strip()
     return subject if subject.lower().startswith("re:") else f"Re: {subject}" if subject else "Re: your message"
+
+
+_MEETING = re.compile(
+    r"https?://[^\s<>\"')\]]*(?:calendly\.com|cal\.com|outlook\.office\.com/(?:bookwithme|book)|"
+    r"outlook\.office365\.com/(?:owa/calendar|book)|calendar\.app\.google|calendar\.google\.com/calendar/appointments|"
+    r"zoom\.us/[jw]/|teams\.microsoft\.com/l/meetup-join|meet\.google\.com/|meetings\.hubspot\.com|"
+    r"goodtime\.io|greenhouse\.io/[^\s]*schedul|app\.usemotion\.com|savvycal\.com)[^\s<>\"')\]]*", re.I)
+
+
+def meeting_links(text: str) -> list[str]:
+    """Scheduling / video-call links in a recruiter email, in order, without duplicates."""
+    return list(dict.fromkeys(m.group(0).rstrip(".,;") for m in _MEETING.finditer(text or "")))[:4]

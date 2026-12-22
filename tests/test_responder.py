@@ -110,7 +110,7 @@ def test_interview_reply_forwarded_not_answered(memdb, prof, monkeypatch, tmp_pa
     msgs = [_msg("hr@acme.com", "Re: hi", "Can we talk Thursday 3pm?", "<in2@acme.com>")]
     o, sent = _outreach(prof, FakeLLM("interview"), monkeypatch, tmp_path, msgs)
     asyncio.run(o.inbox())
-    assert not sent and any("needs you" in t for t in o.notifier.texts)
+    assert not sent and any("Interview request" in t for t in o.notifier.texts)
 
 
 def test_application_email_reply_matched_by_thread(memdb, prof, monkeypatch, tmp_path):
@@ -177,3 +177,29 @@ def test_no_follow_up_too_early_replied_or_disabled(memdb, prof, answers, monkey
     db.Setting.delete().execute()
     orch.cfg.apply.follow_up_enabled = False
     assert asyncio.run(orch.follow_up_applications()) == 0 and not sent
+
+
+# ---------- interview scheduling links ----------
+def test_meeting_links_extracted():
+    text = ("Hi! Please pick a slot: https://calendly.com/acme-recruiting/30min. Or join "
+            "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc/0?context=x and see https://acme.com/about")
+    assert responder.meeting_links(text) == ["https://calendly.com/acme-recruiting/30min",
+                                             "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc/0?context=x"]
+    assert responder.meeting_links("no links") == []
+
+
+def test_interview_request_has_link_buttons(memdb, prof, monkeypatch, tmp_path):
+    db.OutreachContact.create(email="hr@acme.com", domain="acme.com", company="Acme", status="sent",
+                              sent_at=db.utcnow())
+    msgs = [_msg("hr@acme.com", "Re: hi", "Book here: https://calendly.com/acme/interview", "<in9@acme.com>")]
+    o, sent = _outreach(prof, FakeLLM("interview"), monkeypatch, tmp_path, msgs)
+    keyboards = []
+
+    async def text(t, keyboard=None):
+        o.notifier.texts.append(t)
+        keyboards.append(keyboard)
+
+    o.notifier.text = text
+    asyncio.run(o.inbox())
+    i = next(i for i, t in enumerate(o.notifier.texts) if "Interview request" in t)
+    assert keyboards[i].inline_keyboard[0][0].url == "https://calendly.com/acme/interview" and not sent

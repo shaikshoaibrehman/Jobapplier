@@ -15,6 +15,7 @@ from html import escape
 from pathlib import Path
 
 import httpx
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from src import db
 from src.applying import email_apply
@@ -407,8 +408,15 @@ class Outreach:
         db.set_setting(f"handled_reply:{reply.message_id}", db.utcnow().isoformat())
         category, body = await responder.classify_and_reply(self.llm, self.prof, str(reply), company)
         if body is None:
-            await self.notifier.text(f"⚠️ <b>HR reply needs you</b> ({escape(category)})\n🏢 {escape(company)}\n"
-                                     f"👤 {escape(sender)}\n💬 {escape(str(reply)[:600])}")
+            links = responder.meeting_links(str(reply))
+            head = "🎉 <b>Interview request!</b>" if category == "interview" else \
+                f"⚠️ <b>HR reply needs you</b> ({escape(category)})"
+            keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(
+                "📅 Book / join" if len(links) == 1 else f"📅 Link {i}", url=link)] for i, link in enumerate(links, 1)]) \
+                if links else None
+            await self.notifier.text(f"{head}\n🏢 {escape(company)}\n👤 {escape(sender)}\n"
+                                     f"💬 {escape(str(reply)[:600])}"
+                                     + ("\n\nTap the button to pick a time." if links else ""), keyboard)
             return category
         attachment = await attachment_factory() if category == "wants_info" else None
         try:
