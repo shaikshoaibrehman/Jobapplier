@@ -4,7 +4,7 @@ import logging
 from html import escape
 from pathlib import Path
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
@@ -27,6 +27,7 @@ HELP = """<b>Job Applier Agent</b>
 Reply to a ❓ form question to answer it – the application is retried automatically
 /answers – form answers you've given (reused on future forms); /forget &lt;n&gt; to delete one
 /conversion [days] – which sources/countries lead to interviews; /interview &lt;id&gt; – flag an interview
+/titles – suggest extra job titles to search (you tap to add)
 /resumecheck – check your resume for weak spots (numbers, wording, length)
 /search – run a search now
 /apply – run an apply cycle now
@@ -282,6 +283,9 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await query.answer()
     action, _, raw_id = (query.data or "").partition(":")
+    if action == "titles":
+        await _titles_button(update, ctx, raw_id)
+        return
     if not raw_id.isdigit():
         return
     if action == "referral":
@@ -391,6 +395,41 @@ async def _switch(update: Update, ctx: ContextTypes.DEFAULT_TYPE, name: str) -> 
     await _reply(update, text)
 
 
+async def titles_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Suggest extra job titles; nothing is added until you tap."""
+    from src import titles
+
+    agent = _agent(ctx)
+    current = (agent.prof.target_titles or []) + agent.cfg.search.keywords
+    suggestions = await titles.suggest(agent.llm, agent.prof, current)
+    if not suggestions:
+        await _reply(update, "No new titles to suggest. Approved: " + escape(", ".join(titles.approved()) or "none"))
+        return
+    buttons = [[InlineKeyboardButton(f"➕ {t}", callback_data=f"titles:{i}")] for i, t in enumerate(suggestions)]
+    buttons.append([InlineKeyboardButton("✅ Add all", callback_data="titles:all"),
+                    InlineKeyboardButton("❌ None", callback_data="titles:none")])
+    await update.effective_message.reply_text(
+        "🔎 <b>Extra job titles you could also be searched for</b>
+Tap to add (searched from the next cycle):",
+        parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(buttons))
+
+
+async def _titles_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE, choice: str) -> None:
+    from src import titles
+
+    options = titles.pending()
+    picked = options if choice == "all" else [options[int(choice)]] if choice.isdigit() and int(choice) < len(options)         else []
+    if not picked:
+        await update.effective_message.reply_text("No titles added.")
+        return
+    merged = titles.approve(picked)
+    agent = _agent(ctx)
+    titles.apply_to(agent.cfg, agent.prof, agent.searcher)
+    await update.effective_message.reply_text(f"✅ Added: {escape(', '.join(picked))}
+All extra titles: "
+                                              f"{escape(', '.join(merged))}")
+
+
 async def conversion_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     from src import conversion
 
@@ -479,6 +518,7 @@ def register(app: Application, chat_id: str) -> None:
         "pause": pause, "resume": resume, "digest": digest, "stats": stats, "settings": settings,
         "outreach": outreach, "optout": optout, "coldemail": coldemail, "applyemail": applyemail,
         "naukrigulf": naukrigulf_cmd, "source": source_cmd, "conversion": conversion_cmd, "interview": interview_cmd,
+        "titles": titles_cmd,
         "referral": referral_cmd, "resumecheck": resumecheck, "answers": answers_cmd, "forget": forget_cmd,
     }
     for name, handler in commands.items():

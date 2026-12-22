@@ -8,7 +8,7 @@ import logging
 import httpx
 from peewee import fn
 
-from src import db, housekeeping
+from src import db, housekeeping, titles
 from src.applying.orchestrator import ApplyOrchestrator
 from src.config import SPONSOR_DIR, answers, companies, config, profile, secrets, visa_patterns
 from src.filtering.sponsor_registers import SponsorIndex
@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 class Agent:
     def __init__(self, notifier: Notifier):
         self.cfg, self.prof, self.secrets = config(), profile(), secrets()
+        titles.apply_to(self.cfg)  # extra job titles you approved with /titles
         self.notifier = notifier
         self.llm = make_llm(self.secrets, self.cfg.llm)
         self.screen_llm = make_llm(self.secrets, self.cfg.llm, purpose="screen")
