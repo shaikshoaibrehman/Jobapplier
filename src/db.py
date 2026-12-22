@@ -251,7 +251,7 @@ def is_paused() -> bool:
     return get_setting("paused", "0") == "1"
 
 
-SWITCH_DEFAULTS = {"coldemail": False, "applyemail": True}  # cold emails stay off until /coldemail on
+SWITCH_DEFAULTS = {"coldemail": False, "applyemail": True, "naukrigulf": True, "gulftalent": True, "wellfound": True}  # cold emails stay off until /coldemail on
 
 
 def switch_on(name: str) -> bool:

@@ -5,6 +5,7 @@ import httpx
 
 from src.ats import detect_ats
 from src.models import JobListing
+from src.sources import scraped
 from src.utils import from_iso, from_timestamp, html_to_text
 
 
@@ -79,4 +80,5 @@ async def remoteok(client: httpx.AsyncClient, keywords: list[str], title_ok) -> 
     return out
 
 
-BOARDS = {"arbeitnow": arbeitnow, "remotive": remotive, "remoteok": remoteok}
+BOARDS = {"arbeitnow": arbeitnow, "remotive": remotive, "remoteok": remoteok,
+          **{name: scraped.board(name) for name in scraped.SITES}}

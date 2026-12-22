@@ -33,6 +33,7 @@ Reply to a ❓ form question to answer it – the application is retried automat
 /optout &lt;email or domain&gt; – never cold-email them again
 /coldemail on|off – start / stop cold emails to HR
 /applyemail on|off – start / stop job-application emails (off = sent to you as manual applies)
+/naukrigulf on|off – Naukrigulf search; /source &lt;naukrigulf|gulftalent|wellfound&gt; on|off
 /pause, /resume – stop / restart the scheduler (incl. cold emails)
 /digest – daily summary now
 /stats [days] – funnel stats
@@ -369,6 +370,9 @@ async def outreach(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 SWITCHES = {
     "coldemail": ("📨 Cold emails to HR", "No cold emails will be sent; finding HR emails also stops."),
     "applyemail": ("📧 Job-application emails", "Jobs that ask for an emailed CV come to you as manual applies."),
+    "naukrigulf": ("🌴 Naukrigulf search", "Naukrigulf won't be searched."),
+    "gulftalent": ("🌴 GulfTalent search", "GulfTalent won't be searched."),
+    "wellfound": ("🚀 Wellfound search", "Wellfound won't be searched."),
 }
 
 
@@ -384,6 +388,24 @@ async def _switch(update: Update, ctx: ContextTypes.DEFAULT_TYPE, name: str) -> 
     elif not state:
         text += f"\n{off_note}\nTurn back on with /{name} on"
     await _reply(update, text)
+
+
+SCRAPED_SOURCES = ("naukrigulf", "gulftalent", "wellfound")
+
+
+async def naukrigulf_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _switch(update, ctx, "naukrigulf")
+
+
+async def source_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/source <naukrigulf|gulftalent|wellfound> on|off"""
+    name = (ctx.args[0].lower() if ctx.args else "")
+    if name not in SCRAPED_SOURCES:
+        states = ", ".join(f"{s}: {'ON' if db.switch_on(s) else 'OFF'}" for s in SCRAPED_SOURCES)
+        await _reply(update, f"Usage: /source &lt;name&gt; on|off\n{states}")
+        return
+    ctx.args = ctx.args[1:]
+    await _switch(update, ctx, name)
 
 
 async def coldemail(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -438,6 +460,7 @@ def register(app: Application, chat_id: str) -> None:
         "pending": pending, "approve": approve, "reject": reject, "cv": cv, "search": search_now, "apply": apply_now,
         "pause": pause, "resume": resume, "digest": digest, "stats": stats, "settings": settings,
         "outreach": outreach, "optout": optout, "coldemail": coldemail, "applyemail": applyemail,
+        "naukrigulf": naukrigulf_cmd, "source": source_cmd,
         "referral": referral_cmd, "resumecheck": resumecheck, "answers": answers_cmd, "forget": forget_cmd,
     }
     for name, handler in commands.items():
