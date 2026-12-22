@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 import httpx
 from peewee import fn
 
-from src import db
+from src import db, warm
 from src.ats import AUTO_ATS
 from src.config import AppConfig, Profile
 from src.filtering.evaluate import Evaluation, evaluate
@@ -157,6 +157,8 @@ class SearchOrchestrator:
             sem = asyncio.Semaphore(8)
             companies = list(db.AtsCompany.select().where(db.AtsCompany.active == True)  # noqa: E712
                              .order_by(db.AtsCompany.last_polled.asc()).limit(s.ats_companies_per_cycle))
+            hot = [c for c in warm.boards(warm.companies()) if c.id not in {x.id for x in companies}]
+            companies = hot + companies  # warm companies' boards every cycle
             for c in companies:
                 tasks.append(self._timed(c.ats, c.token,
                                          ats_boards.fetch_company(client, c.ats, c.token, self.title_ok, sem), report))

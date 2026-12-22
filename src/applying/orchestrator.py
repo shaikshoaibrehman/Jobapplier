@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from src import db
+from src import db, warm
 from src.applying import email_apply, workday
 from src.applying.ats_appliers import ApplyResult, apply_in_browser
 from src.applying.direct_lookup import DirectLookup
@@ -103,6 +103,8 @@ class ApplyOrchestrator:
         fresh = (db.Job.posted_at >= db.utcnow() - dt.timedelta(hours=48)).desc()  # recruiters read new ones first
         candidates = query.order_by(auto_first, fresh, db.Job.relevance.desc(), db.Job.found_at.desc()) \
             .limit(self.cfg.apply.batch_size * 20)
+        hot = warm.companies()
+        candidates = sorted(candidates, key=lambda j: not warm.is_warm(j.company, hot))  # warm companies first
         jobs, seen_companies = [], set()
         for job in candidates:  # one job per company per batch, so no single company fills the queue
             if job.company.lower() in seen_companies and not job_ids:
@@ -124,7 +126,7 @@ class ApplyOrchestrator:
     async def process(self, job: db.Job, dry_run: bool = False, capped: bool = False, retry: bool = False) -> str:
         # A retry you asked for (answers given in Telegram) skips the company and failed-form limits.
         retry = retry or (job.status_reason or "").startswith(RETRY_REASON)
-        if not dry_run and not retry and (why := self._company_capped(job.company)):
+        if not dry_run and not retry and not warm.is_warm(job.company) and (why := self._company_capped(job.company)):
             job.set_status("ignored", f"company limit: {why}")
             return "skipped (company limit)"
         if is_open_application(job.title) and not retry and db.count_applications_since(
