@@ -21,7 +21,8 @@ BA_API_KEY = "jobboerse-jobsuche"  # public client key documented at jobsuche.ap
 EURES_URL = "https://europa.eu/eures/eures-apps/searchengine/page/jv-search/search"
 EURES_COUNTRIES = {"DE": "Germany", "NL": "Netherlands", "FR": "France", "BE": "Belgium", "ES": "Spain",
                    "IE": "Ireland", "PT": "Portugal", "AT": "Austria", "LU": "Luxembourg", "SE": "Sweden",
-                   "DK": "Denmark", "FI": "Finland", "PL": "Poland", "CZ": "Czechia", "IT": "Italy"}
+                   "DK": "Denmark", "FI": "Finland", "PL": "Poland", "CZ": "Czechia", "IT": "Italy",
+                   "EE": "Estonia", "LT": "Lithuania", "MT": "Malta", "CY": "Cyprus"}
 
 
 def _get(d, *path, default=None):

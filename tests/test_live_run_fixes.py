@@ -420,3 +420,14 @@ def test_extra_no_sponsorship_phrases():
     for text in ("Applicants must hold an EU passport.", "Candidates must already have the right to work in the UK.",
                  "A valid work permit is required for this role.", "We do not offer visa sponsorship."):
         assert visa.detect(text.lower(), "DE", "Acme").status == "no", text
+
+
+def test_new_countries_detected_and_visa_phrases():
+    from src.config import visa_patterns
+    from src.filtering.location import detect_country
+    from src.filtering.visa import VisaDetector
+
+    assert [detect_country(x) for x in ("Vilnius, Lithuania", "Sliema, Malta", "Limassol, Cyprus", "Tallinn")] == \
+        ["LT", "MT", "CY", "EE"]
+    visa = VisaDetector(visa_patterns())
+    assert visa.detect("we support the key employee initiative application", "MT", "Acme").status != "no"

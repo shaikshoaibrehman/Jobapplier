@@ -31,6 +31,8 @@ COUNTRY_ZONES = {
     "FR": "Europe/Paris", "BE": "Europe/Brussels", "LU": "Europe/Luxembourg", "CH": "Europe/Zurich",
     "AT": "Europe/Vienna", "ES": "Europe/Madrid", "PT": "Europe/Lisbon", "SE": "Europe/Stockholm",
     "DK": "Europe/Copenhagen", "FI": "Europe/Helsinki", "PL": "Europe/Warsaw", "IT": "Europe/Rome",
+    "CZ": "Europe/Prague", "EE": "Europe/Tallinn", "LT": "Europe/Vilnius", "MT": "Europe/Malta",
+    "CY": "Asia/Nicosia",
     "AE": "Asia/Dubai", "SA": "Asia/Riyadh", "QA": "Asia/Qatar", "KW": "Asia/Kuwait", "OM": "Asia/Muscat",
     "BH": "Asia/Bahrain", "SG": "Asia/Singapore", "MY": "Asia/Kuala_Lumpur", "JP": "Asia/Tokyo",
     "AU": "Australia/Sydney", "NZ": "Pacific/Auckland", "CA": "America/Toronto", "US": "America/New_York",

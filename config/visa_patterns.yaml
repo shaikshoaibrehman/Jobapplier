@@ -102,6 +102,13 @@ by_country:
   AE: ["employment visa", "residence visa", "visa provided", "uae visa"]
   SA: ["iqama", "work visa provided", "ksa visa"]
   QA: ["qid", "residence permit", "work visa provided"]
+  PL: ["work permit type a", "zezwolenie na prace", "relocation to poland"]
+  PT: ["tech visa", "highly qualified activity visa", "relocation to portugal"]
+  EE: ["startup visa", "d-visa", "relocation to estonia", "work in estonia"]
+  CZ: ["employee card", "zamestnanecka karta", "relocation to prague"]
+  LT: ["national visa d", "relocation to lithuania", "blue card"]
+  MT: ["key employee initiative", "single permit", "relocation to malta"]
+  CY: ["employment permit", "relocation to cyprus", "pink slip"]
 
 # In these countries the employer applies for the work visa as standard practice,
 # so jobs get a baseline "likely sponsored" score even without keywords.

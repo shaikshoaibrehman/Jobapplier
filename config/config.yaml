@@ -28,6 +28,14 @@ search:
     - "Switzerland"
     - "Luxembourg"
     - "France"
+    # Easier work permits, many English-speaking tech jobs:
+    - "Poland"
+    - "Portugal"
+    - "Estonia"
+    - "Czech Republic"
+    - "Lithuania"
+    - "Malta"
+    - "Cyprus"
   jobspy_sites: [linkedin, indeed, glassdoor, bayt, seek, hellowork, zip_recruiter]
   # Regional sites only run for the locations they cover (sites not listed run for every location).
   site_locations:
