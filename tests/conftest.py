@@ -38,6 +38,18 @@ def no_real_portal_lookup(monkeypatch, request):
     monkeypatch.setattr("src.applying.direct_lookup.DirectLookup.find", nothing)
 
 
+@pytest.fixture(autouse=True)
+def no_real_funding_feeds(monkeypatch, request):
+    """Search tests must not read real news feeds; test_funding_news tests the real function."""
+    if request.module.__name__.endswith("test_funding_news"):
+        return
+
+    async def nothing(client, limit=25):
+        return []
+
+    monkeypatch.setattr("src.sources.funding_news.run", nothing)
+
+
 @pytest.fixture
 def memdb(tmp_path):
     db.init_db(tmp_path / "test.db")

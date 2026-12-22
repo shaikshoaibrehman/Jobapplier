@@ -67,6 +67,7 @@ class SearchCfg(BaseModel):
     title_min_score: float = 0.5
     ats_discovery_per_cycle: int = 15
     sponsor_probe_per_cycle: int = 40  # official sponsor-register companies checked for a job board
+    funding_news: bool = True  # startups in "X raises Y" news: look for their job boards once a day
 
 
 class FilterCfg(BaseModel):

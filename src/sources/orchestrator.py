@@ -251,6 +251,16 @@ class SearchOrchestrator:
                     log.warning("Sponsor targeting failed: %s", exc)
                     found = []
             report.discovered += [f"{company} ({ats}, sponsor)" for ats, _, company in found]
+        if self.cfg.search.funding_news:
+            from src.sources import funding_news
+
+            async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20, follow_redirects=True) as client:
+                try:
+                    found = await funding_news.run(client)
+                except Exception as exc:
+                    log.warning("Funding-news targeting failed: %s", exc)
+                    found = []
+            report.discovered += [f"{company} ({ats}, funding)" for ats, _, company in found]
 
     @staticmethod
     def _handled_role(key: str) -> db.Job | None:
