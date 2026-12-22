@@ -28,7 +28,7 @@ search:
     - "Switzerland"
     - "Luxembourg"
     - "France"
-  jobspy_sites: [linkedin, indeed, glassdoor, google, bayt, seek, hellowork, zip_recruiter]
+  jobspy_sites: [linkedin, indeed, glassdoor, bayt, seek, hellowork, zip_recruiter]
   # Regional sites only run for the locations they cover (sites not listed run for every location).
   site_locations:
     bayt: ["United Arab Emirates", "Saudi Arabia", "Qatar", "Kuwait", "Oman", "Bahrain"]
@@ -101,7 +101,7 @@ apply:
   guess_unanswered: true
   # Also use a web search to find that job's page when the company's board name isn't obvious.
   direct_lookup_web_search: true
-  direct_lookup_web_per_cycle: 10
+  direct_lookup_web_per_cycle: 25
   email_max_per_day: 20
   email_max_per_domain_per_day: 3
   # Jobs processed per apply cycle. Each needs ~1-4 min of local LLM time (resume tailoring), so the LLM, not

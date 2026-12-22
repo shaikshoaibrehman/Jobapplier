@@ -356,3 +356,26 @@ def test_repeatedly_failing_form_is_skipped(memdb, prof, answers):
         db.Application.create(job=job, method="ats", status="failed", company="OpenAI")
     orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, None)
     assert orch._form_keeps_failing("openai") and not orch._form_keeps_failing("Wise")
+
+
+def test_apply_order_ats_then_fresh_then_older(memdb, prof, answers, monkeypatch):
+    import datetime as dt
+
+    from src.applying import orchestrator as apply_mod
+
+    now = db.utcnow()
+    db.Job.create(source="indeed", fingerprint="o", url="o", title="T", company="Old", relevance=0.9,
+                  posted_at=now - dt.timedelta(days=10))
+    db.Job.create(source="indeed", fingerprint="f", url="f", title="T", company="Fresh", relevance=0.5,
+                  posted_at=now - dt.timedelta(hours=20))
+    db.Job.create(source="greenhouse", fingerprint="a", url="a", title="T", company="Ats", relevance=0.4,
+                  ats_type="greenhouse", posted_at=now - dt.timedelta(days=20))
+    seen = []
+
+    async def fake_process(self, job, dry_run=False, capped=False, **kw):
+        seen.append(job.company)
+        return "ok"
+
+    monkeypatch.setattr(apply_mod.ApplyOrchestrator, "process", fake_process)
+    asyncio.run(apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, None).run_cycle())
+    assert seen == ["Ats", "Fresh", "Old"]

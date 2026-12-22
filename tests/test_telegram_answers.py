@@ -44,7 +44,8 @@ def test_failed_form_sends_questions_and_reply_triggers_retry(memdb, prof, answe
     notifier = Notifier(bot, "1")
     job = db.Job.create(source="greenhouse", fingerprint="g", url="u", title="Backend Engineer", company="Acme",
                         status="applying")
-    orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, notifier)
+    cfg = AppConfig.model_validate({"apply": {"ask_questions_on_telegram": True}})
+    orch = apply_mod.ApplyOrchestrator(cfg, prof, answers, None, None, notifier)
 
     async def no_manual(*a, **k):
         pass
@@ -186,3 +187,19 @@ def test_security_code_extraction():
     m.set_content("Copy and paste this code into the security code field on your application: Xk92LmQa\n"
                   "Please see the code below if the field is hidden.")
     assert [c.group(1) for c in mailbox._CODE.finditer(mailbox._text(m))][0] == "Xk92LmQa"
+
+
+def test_questions_not_sent_to_telegram_by_default(memdb, prof, answers):
+    asked = []
+
+    class Notifier:
+        async def manual(self, *a, **k):
+            pass
+
+        async def ask_questions(self, job, questions):
+            asked.append(questions)
+
+    job = db.Job.create(source="greenhouse", fingerprint="q", url="u", title="T", company="A", status="applying")
+    orch = apply_mod.ApplyOrchestrator(AppConfig(), prof, answers, None, None, Notifier())
+    asyncio.run(orch._manual(job, None, "failed", "u", dry_run=False, questions=["Country*"]))
+    assert asked == [] and db.Job.get_by_id(job.id).status == "manual_pending"

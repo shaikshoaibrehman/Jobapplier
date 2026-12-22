@@ -87,7 +87,8 @@ class ApplyOrchestrator:
             # Explicit retries may re-run failed/manual/filtered jobs, never ones already applied to.
             query = db.Job.select().where(db.Job.id.in_(job_ids), db.Job.status.not_in(TERMINAL_STATUSES))
         auto_first = db.Job.ats_type.in_(sorted(AUTO_ATS)).desc()  # real auto-applies before manual handoffs
-        candidates = query.order_by(auto_first, db.Job.relevance.desc(), db.Job.found_at.desc()) \
+        fresh = (db.Job.posted_at >= db.utcnow() - dt.timedelta(hours=48)).desc()  # recruiters read new ones first
+        candidates = query.order_by(auto_first, fresh, db.Job.relevance.desc(), db.Job.found_at.desc()) \
             .limit(self.cfg.apply.batch_size * 20)
         jobs, seen_companies = [], set()
         for job in candidates:  # one job per company per batch, so no single company fills the queue
@@ -258,6 +259,6 @@ class ApplyOrchestrator:
                               error=reason, screenshot_path=screenshot)
         job.set_status("manual_pending", reason)
         await self.notifier.manual(job, resume, reason, url, screenshot)
-        if questions:  # you can answer these in Telegram; the application is then retried automatically
+        if questions and self.cfg.apply.ask_questions_on_telegram:  # optional: answer in Telegram, then retried
             await self.notifier.ask_questions(job, questions)
         return f"manual ({reason})"
