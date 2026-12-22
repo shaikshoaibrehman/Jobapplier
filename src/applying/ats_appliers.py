@@ -216,12 +216,20 @@ APPLIERS: dict[str, BaseApplier] = {
 
 
 async def apply_in_browser(ats: str, url: str, answerer: Answerer, resume: Path, *, dry_run: bool, headless: bool,
-                           slow_mo: int, shot: Path, code_fetcher=None) -> ApplyResult:
+                           slow_mo: int, shot: Path, code_fetcher=None, account_email: str = "",
+                           link_fetcher=None, on_account_created=None) -> ApplyResult:
+    if ats == "workday" and ats not in APPLIERS:  # registered lazily: workday.py imports this module
+        from src.applying.workday import WorkdayApplier
+
+        APPLIERS["workday"] = WorkdayApplier()
     if ats not in APPLIERS:
         return ApplyResult("failed", error=f"no browser applier for '{ats}' (supported: {', '.join(APPLIERS)}); "
                                            f"remove it from apply.ats_enabled")
     applier = type(APPLIERS[ats])()  # fresh instance per application
     applier.code_fetcher = code_fetcher
+    if ats == "workday":
+        applier.email, applier.link_fetcher, applier.on_account_created = (account_email, link_fetcher,
+                                                                           on_account_created)
     async with async_playwright() as pw:
         # Low-memory flags: small servers have a tiny /dev/shm and no GPU.
         browser = await pw.chromium.launch(headless=headless, slow_mo=slow_mo or None,
@@ -239,3 +247,4 @@ async def apply_in_browser(ats: str, url: str, answerer: Answerer, resume: Path,
                                    screenshot=await applier._shot(page, shot))
         finally:
             await browser.close()
+

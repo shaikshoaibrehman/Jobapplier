@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from src import db
-from src.applying import email_apply
+from src.applying import email_apply, workday
 from src.applying.ats_appliers import ApplyResult, apply_in_browser
 from src.applying.direct_lookup import DirectLookup
 from src.applying.question_answerer import Answerer
@@ -143,6 +143,9 @@ class ApplyOrchestrator:
             if job.relevance < self.cfg.apply.min_relevance_to_auto_apply and not retry:
                 return await self._manual(job, resume, f"match {job.relevance:.0%} below auto-apply threshold", resolution.url, dry_run=dry_run)
             if resolution.method == "ats" and resolution.ats in self.cfg.apply.ats_enabled:
+                if resolution.ats == "workday" and not retry and workday.blocked(workday.host_of(resolution.url)):
+                    return await self._manual(job, resume, "Workday site failed twice this week; skipped the browser",
+                                              resolution.url, dry_run=dry_run)
                 if not retry and self._form_keeps_failing(job.company):
                     return await self._manual(job, resume, f"{resolution.ats} form at {job.company} failed "
                                               f"repeatedly; skipped the browser to save time", resolution.url,
@@ -241,6 +244,26 @@ class ApplyOrchestrator:
             log.info("Follow-up sent to %s for #%s %s @ %s", app.to_email, job.id, job.title, job.company)
         return sent
 
+    async def _verification_link(self, host: str, since: dt.datetime) -> str | None:
+        """Poll Gmail for Workday's account-verification link; up to ~2 minutes."""
+        from src.outreach import mailbox
+
+        for _ in range(12):
+            await asyncio.sleep(10)
+            try:
+                link = await asyncio.to_thread(mailbox.find_verification_link, self.secrets, host, since)
+            except Exception as exc:
+                log.info("Could not read Workday verification email: %s", exc)
+                return None
+            if link:
+                return link
+        return None
+
+    async def _account_created(self, host: str, email: str, password: str) -> None:
+        if self.notifier:
+            await self.notifier.text(f"🔐 Workday account created for {host}\n📧 {email}\n🔑 <code>{password}</code>\n"
+                                     f"(saved by the agent; keep it if you want to log in yourself)")
+
     async def _security_code(self, ats: str, submitted_at: dt.datetime) -> str | None:
         """Poll Gmail for the security code the ATS just emailed (Greenhouse); up to ~2 minutes."""
         from src.outreach import mailbox
@@ -263,7 +286,12 @@ class ApplyOrchestrator:
             res.ats, res.url, self._answerer(job, resume), Path(resume.best_path), dry_run=dry_run,
             headless=self.cfg.apply.headless, slow_mo=self.cfg.apply.slow_mo_ms, shot=shot,
             code_fetcher=self._security_code if self.secrets and self.secrets.gmail_app_password else None,
+            account_email=getattr(self.secrets, "gmail_address", "") or "",
+            link_fetcher=self._verification_link if self.secrets and self.secrets.gmail_app_password else None,
+            on_account_created=self._account_created,
         )
+        if res.ats == "workday":
+            workday.record(workday.host_of(res.url), result.status in ("submitted", "dry_run"))
         if result.status in ("submitted", "dry_run"):
             db.Application.create(job=job, resume=resume, method="ats", status=result.status, company=job.company,
                                   confirmation=result.confirmation, screenshot_path=result.screenshot)

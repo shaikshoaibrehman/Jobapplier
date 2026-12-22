@@ -84,7 +84,7 @@ filters:
 
 apply:
   enabled: true
-  ats_enabled: [greenhouse, lever, ashby, smartrecruiters, workable, personio]
+  ats_enabled: [greenhouse, lever, ashby, smartrecruiters, workable, personio, workday]
   email_enabled: true
   min_relevance_to_auto_apply: 0.5
   max_per_day: 40

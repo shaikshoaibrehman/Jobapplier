@@ -117,3 +117,42 @@ def find_security_code(secrets: Secrets, sender: str, after: dt.datetime) -> str
                 if re.search(r"\d", code) or code.isupper():  # skip plain words like "below"
                     return code
     return None
+
+
+_LINK = re.compile(r"https?://[^\s\"'<>\]]+", re.I)
+
+
+def find_verification_link(secrets: Secrets, host: str, after: dt.datetime) -> str | None:
+    """Blocking. Newest Workday email received after `after` (UTC) with an account-verification link; returns it."""
+    since = after.strftime("%d-%b-%Y")
+    tenant = host.split(".")[0].lower()
+    with imaplib.IMAP4_SSL("imap.gmail.com", timeout=60) as imap:
+        imap.login(secrets.gmail_address, secrets.gmail_app_password.replace(" ", ""))
+        imap.select("INBOX", readonly=True)
+        _, data = imap.search(None, f'(SINCE {since} FROM "workday")')
+        for num in reversed((data[0] or b"").split()[-10:]):
+            _, parts = imap.fetch(num, "(RFC822)")
+            msg = email.message_from_bytes(parts[0][1])
+            received = email.utils.parsedate_to_datetime(msg.get("Date", "")) if msg.get("Date") else None
+            if received and received.astimezone(dt.timezone.utc).replace(tzinfo=None) < after - dt.timedelta(seconds=60):
+                continue
+            link = pick_verification_link(_html_or_text(msg), tenant)
+            if link:
+                return link
+    return None
+
+
+def pick_verification_link(body: str, tenant: str) -> str | None:
+    links = [u.rstrip(".,);") for u in _LINK.findall(body)]
+    verify = [u for u in links if re.search(r"verif|activate|confirm", u, re.I) and "myworkday" in u.lower()]
+    return next((u for u in verify if tenant in u.lower()), verify[0] if verify else None)
+
+
+def _html_or_text(msg: email.message.Message) -> str:
+    out = []
+    for part in (msg.walk() if msg.is_multipart() else [msg]):
+        if part.get_content_type() in ("text/plain", "text/html"):
+            payload = part.get_payload(decode=True)
+            if payload:
+                out.append(payload.decode(part.get_content_charset() or "utf-8", errors="replace").replace("&amp;", "&"))
+    return "\n".join(out)

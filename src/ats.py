@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
-AUTO_ATS = {"greenhouse", "lever", "ashby", "smartrecruiters", "workable", "personio"}
+AUTO_ATS = {"greenhouse", "lever", "ashby", "smartrecruiters", "workable", "personio", "workday"}
 
 
 class AtsRef(NamedTuple):
@@ -21,6 +21,8 @@ _WITH_IDS: list[tuple[str, re.Pattern]] = [
     ("smartrecruiters", re.compile(r"(?:jobs|careers)\.smartrecruiters\.com/([\w-]+)/(\d+)", re.I)),
     ("workable", re.compile(r"apply\.workable\.com/([\w-]+)/j/([0-9a-z]+)", re.I)),
     ("personio", re.compile(r"([\w-]+)\.jobs\.personio\.(?:de|com)/job/(\d+)", re.I)),
+    # Workday: token = full host (company.wd3.myworkdayjobs.com), job_id = path of the job posting
+    ("workday", re.compile(r"((?:[\w-]+)(?:\.wd\d+)?\.myworkdayjobs\.com)/([^?#\s]*?job/[^?#\s]+)", re.I)),
 ]
 
 _BOARD_ONLY: list[tuple[str, re.Pattern]] = [
@@ -73,4 +75,5 @@ def application_url(ats: str, token: str, job_id: str) -> str | None:
         "smartrecruiters": f"https://jobs.smartrecruiters.com/{token}/{job_id}",
         "workable": f"https://apply.workable.com/{token}/j/{job_id}/apply/",
         "personio": f"https://{token}.jobs.personio.de/job/{job_id}?language=en",
+        "workday": f"https://{token}/{job_id}",
     }.get(ats)

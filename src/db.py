@@ -184,8 +184,17 @@ class AskedQuestion(Base):
     created_at = DateTimeField(default=utcnow)
 
 
+class AtsAccount(Base):
+    """Candidate accounts the agent created on ATS sites that require one (Workday), one per full host."""
+    host = CharField(unique=True)  # e.g. company.wd3.myworkdayjobs.com
+    email = CharField()
+    password = CharField()
+    verified = BooleanField(default=False)
+    created_at = DateTimeField(default=utcnow)
+
+
 MODELS = [Job, ResumeVersion, Application, SearchRun, AtsCompany, Setting, OutreachDomain, OutreachContact,
-          LearnedAnswer, AskedQuestion]
+          LearnedAnswer, AskedQuestion, AtsAccount]
 
 
 def init_db(path: Path) -> None:
