@@ -268,7 +268,13 @@ class SearchOrchestrator:
     def _handled_role(key: str) -> db.Job | None:
         """A role you were already sent, applied to, or rejected in the last 90 days is never sent again."""
         since = db.utcnow() - dt.timedelta(days=90)
-        return db.Job.get_or_none(db.Job.role_key == key, db.Job.status != "filtered", db.Job.found_at >= since)
+        from src.applying.orchestrator import reapply_due
+
+        last = (db.Job.select().where(db.Job.role_key == key, db.Job.status != "filtered")
+                .order_by(db.Job.updated_at.desc()).first())
+        if last and reapply_due(last):
+            return None  # re-posted 60+ days after applying, never rejected: apply again
+        return last if last and last.found_at >= since else None
 
     @staticmethod
     def _persist(ev: Evaluation) -> db.Job:

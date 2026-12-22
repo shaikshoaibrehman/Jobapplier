@@ -486,6 +486,8 @@ class Outreach:
             if category == "interview":
                 app.got_interview = True
                 app.save()
+            if category == "rejection":  # never re-apply to this role when it's re-posted
+                db.set_setting(f"rejected:{app.job_id}", db.utcnow().isoformat())
             if category in responder.SAFE:
                 db.set_setting(count_key, str(int(db.get_setting(count_key, "0")) + 1))
 

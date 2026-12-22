@@ -47,6 +47,16 @@ def missing_questions(error: str | None) -> list[str]:
             return list(dict.fromkeys(q.strip() for q in error[len(prefix):].split(";") if q.strip()))[:8]
     return []
 HANDLED_STATUSES = ["applied", "email_sent", "manual_pending", "manual_done", "ignored"]
+REAPPLY_AFTER = dt.timedelta(days=60)
+
+
+def reapply_due(previous: db.Job) -> bool:
+    """A role re-posted 60+ days after you applied, with no rejection, gets a fresh application."""
+    if previous.status not in ("applied", "email_sent") or previous.updated_at > db.utcnow() - REAPPLY_AFTER:
+        return False
+    rejected = (db.Application.select().where(db.Application.job == previous)
+                .where(db.Application.error.contains("reject")).exists())
+    return not rejected and not db.get_setting(f"rejected:{previous.id}")
 
 
 class ApplyOrchestrator:
@@ -65,8 +75,10 @@ class ApplyOrchestrator:
         """Last safety net: never apply to / send you a role that another job row already covered."""
         if not job.role_key:
             return None
-        return db.Job.get_or_none(db.Job.role_key == job.role_key, db.Job.id != job.id,
-                                  db.Job.status.in_(HANDLED_STATUSES))
+        last = (db.Job.select().where(db.Job.role_key == job.role_key, db.Job.id != job.id,
+                                      db.Job.status.in_(HANDLED_STATUSES))
+                .order_by(db.Job.updated_at.desc()).first())
+        return None if last and reapply_due(last) else last
 
     def _company_capped(self, company: str) -> str | None:
         """Too many jobs at one company look like spam to its recruiters and crowd out other companies.

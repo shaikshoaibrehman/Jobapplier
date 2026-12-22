@@ -36,3 +36,21 @@ def test_warm_boards(memdb):
 
     db.AtsCompany.create(ats="greenhouse", token="acmewidgets")
     assert [b.token for b in warm.boards({normalize_company("Acme Widgets")})] == ["acmewidgets"]
+
+
+# ---------- re-apply to re-posted roles ----------
+def test_reapply_after_60_days_unless_rejected(memdb, prof, answers):
+    import datetime as dt
+
+    from src.applying import orchestrator as apply_mod
+    from src.sources.orchestrator import SearchOrchestrator
+
+    old = db.Job.create(source="lever", fingerprint="a", url="a", title="Dev", company="Acme", role_key="k",
+                        status="applied")
+    assert SearchOrchestrator._handled_role("k") is not None  # applied recently: not taken again
+    db.Job.update(updated_at=db.utcnow() - dt.timedelta(days=70)).where(db.Job.id == old.id).execute()
+    assert SearchOrchestrator._handled_role("k") is None  # re-posted 70 days later: taken again
+    new = db.Job.create(source="lever", fingerprint="b", url="b", title="Dev", company="Acme", role_key="k")
+    assert apply_mod.ApplyOrchestrator._already_handled(new) is None  # and applied again
+    db.set_setting(f"rejected:{old.id}", "x")
+    assert apply_mod.ApplyOrchestrator._already_handled(new) is not None  # they rejected you: no
