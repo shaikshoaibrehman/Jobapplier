@@ -54,7 +54,8 @@ search:
   include_remote_worldwide: false
   # Job boards. naukrigulf, gulftalent, wellfound are read from their search pages (may block cloud servers;
   # then they pause 3 h). Telegram: /source naukrigulf off (or on) for any of them.
-  boards: [arbeitnow, remotive, remoteok, naukrigulf, gulftalent, wellfound]
+  # mycareersfuture (Singapore gov), bundesagentur (German federal jobs), eures (EU job mobility portal)
+  boards: [arbeitnow, remotive, remoteok, naukrigulf, gulftalent, wellfound, mycareersfuture, bundesagentur, eures]
   ats_polling: true
   ats_companies_per_cycle: 40
   # Title pre-filter for boards/ATS APIs (0-1). Lower = wider net, more jobs to evaluate.
