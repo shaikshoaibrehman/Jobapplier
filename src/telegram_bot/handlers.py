@@ -409,8 +409,7 @@ async def titles_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     buttons.append([InlineKeyboardButton("✅ Add all", callback_data="titles:all"),
                     InlineKeyboardButton("❌ None", callback_data="titles:none")])
     await update.effective_message.reply_text(
-        "🔎 <b>Extra job titles you could also be searched for</b>
-Tap to add (searched from the next cycle):",
+        "🔎 <b>Extra job titles you could also be searched for</b>\nTap to add (searched from the next cycle):",
         parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(buttons))
 
 
@@ -418,15 +417,19 @@ async def _titles_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE, choice:
     from src import titles
 
     options = titles.pending()
-    picked = options if choice == "all" else [options[int(choice)]] if choice.isdigit() and int(choice) < len(options)         else []
+    if choice == "all":
+        picked = options
+    elif choice.isdigit() and int(choice) < len(options):
+        picked = [options[int(choice)]]
+    else:
+        picked = []
     if not picked:
         await update.effective_message.reply_text("No titles added.")
         return
     merged = titles.approve(picked)
     agent = _agent(ctx)
     titles.apply_to(agent.cfg, agent.prof, agent.searcher)
-    await update.effective_message.reply_text(f"✅ Added: {escape(', '.join(picked))}
-All extra titles: "
+    await update.effective_message.reply_text(f"✅ Added: {escape(', '.join(picked))}\nAll extra titles: "
                                               f"{escape(', '.join(merged))}")
 
 
