@@ -264,6 +264,74 @@ class Outreach:
         report.note = (f"{report.bounced} address(es) bounced, nothing sent this cycle" if report.bounced
                        else "no new contacts to email yet")
 
+    # ---------- recruiter / referral email after applying ----------
+    async def referral_for_job(self, job: db.Job) -> db.OutreachContact | None:
+        """After applying to a strong match: email that company's *published* recruiting contact once, with the
+        tailored resume. Same 15/day cap and gap as cold emails; one contact per company domain ever; never guessed
+        addresses. Returns the contact emailed, or None."""
+        if not db.switch_on("coldemail") or not self.secrets or not self.secrets.gmail_app_password:
+            return None
+        if job.relevance < self.oc.referral_min_relevance or not job.company or job.company == "Unknown":
+            return None
+        if not self.can_send_now()[0]:
+            return None
+        C, D = db.OutreachContact, db.OutreachDomain
+        async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20, follow_redirects=True) as client:
+            domain = next(iter(domains.domains_from_job(job.company_domain, [job.apply_url, job.final_url, job.url],
+                                                        job.description or "")), None)
+            if not domain and self.oc.web_search and not self._search_cooling():
+                try:
+                    domain = await domains.search_domain(client, job.company)
+                except (domains.SearchBlocked, httpx.HTTPError):
+                    domain = None
+            if not domain:
+                return None
+            if C.select().where(C.domain == domain, C.status.in_(ACTIVE)).exists() or \
+                    D.select().where(D.domain == domain, D.blocked == True).exists():  # noqa: E712
+                return None  # this company was already contacted (or opted out)
+            found = list(self._job_post_emails([job.description or ""], domain))
+            if not found and not D.select().where(D.domain == domain).exists():
+                result = await finder.scan_domain(client, domain, self.oc.named_contacts)
+                found = list(result.emails)
+                D.insert(domain=domain, company=job.company, company_key=normalize_company(job.company),
+                         country=job.country_code, about=result.about, roles=json.dumps([job.title]),
+                         scanned_at=db.utcnow(), found=len(found)).on_conflict_ignore().execute()
+                for e in found:
+                    C.insert(email=e.email, domain=domain, company=job.company, country=job.country_code,
+                             kind=e.kind, source_url=e.source_url[:500]).on_conflict_ignore().execute()
+        candidates = [e.email for e in sorted(found, key=lambda e: KIND_ORDER.get(e.kind, 9))
+                      if e.kind != "general" and (e.kind != "named" or self.oc.named_contacts)]
+        if not candidates:
+            candidates = [c.email for c in C.select().where(C.domain == domain, C.status == "new", C.kind != "general")]
+        if not candidates:
+            return None
+        contact = C.get_or_none(C.email == candidates[0]) or C.create(
+            email=candidates[0], domain=domain, company=job.company, country=job.country_code, kind="job_post")
+        subject = f"Application for {job.title} – {self.prof.name}"[:120]
+        link = job.apply_url or job.url
+        body = composer._finish(
+            f"Dear {job.company} Recruiting Team,\n\nI have just applied for the {job.title} role ({link}) and wanted "
+            f"to introduce myself directly. {self.prof.summary.strip()}\n\nIf you're the right person, I'd be grateful "
+            f"if you could consider my application or pass it to the hiring manager. My resume is attached.",
+            self.prof)
+        resume = db.ResumeVersion.select().where(db.ResumeVersion.job == job) \
+            .order_by(db.ResumeVersion.created_at.desc()).first()
+        attachment = Path(resume.best_path) if resume and Path(resume.best_path).exists() else await self.default_resume()
+        try:
+            message_id = await email_apply.send(self.secrets, contact.email, subject, body, attachment)
+        except Exception as exc:
+            contact.status = "bounced" if isinstance(exc, smtplib.SMTPRecipientsRefused) else contact.status
+            contact.error = str(exc)[:300]
+            contact.save()
+            log.info("Referral email to %s failed: %s", contact.email, exc)
+            return None
+        contact.status, contact.sent_at, contact.message_id = "sent", db.utcnow(), message_id
+        contact.subject, contact.body, contact.kind = subject, body, contact.kind or "job_post"
+        contact.save()
+        log.info("Referral email sent to %s for #%s %s @ %s", contact.email, job.id, job.title, job.company)
+        await self.notifier.outreach_sent(contact, followup=False)
+        return contact
+
     # ---------- inbox ----------
     async def _check_mailbox(self, report: OutreachReport) -> None:
         C = db.OutreachContact

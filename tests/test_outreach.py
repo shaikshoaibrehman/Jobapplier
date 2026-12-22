@@ -399,3 +399,42 @@ def test_nullable_column_handles_foreign_keys():
             super().__init__(**kw)
 
     assert db.nullable_column(NeedsArgs("x")) is None
+
+
+# ---------- recruiter / referral email after applying ----------
+def _referral_setup(memdb, prof, monkeypatch, tmp_path, **cfg):
+    o, notifier = _outreach(prof, **cfg)
+    o.secrets = type("S", (), {"gmail_address": "me@gmail.com", "gmail_app_password": "abcdefghijklmnop"})()
+    monkeypatch.setattr(campaign, "DEFAULT_RESUME_DIR", tmp_path)
+    db.set_switch("coldemail", True)
+    sent = []
+
+    async def fake_send(secrets, to, subject, body, attachment, in_reply_to=None):
+        sent.append((to, subject, body))
+        return "<r@gmail.com>"
+
+    monkeypatch.setattr(campaign.email_apply, "send", fake_send)
+    job = db.Job.create(source="greenhouse", fingerprint="r", url="https://boards.greenhouse.io/acme/jobs/1",
+                        apply_url="https://careers.acme.com/apply/1", title="Backend Engineer", company="Acme",
+                        relevance=0.8, status="applied", description="Questions? Contact recruiting@acme.com")
+    return o, notifier, sent, job
+
+
+def test_referral_email_sent_once_per_company(memdb, prof, monkeypatch, tmp_path):
+    o, notifier, sent, job = _referral_setup(memdb, prof, monkeypatch, tmp_path)
+    contact = asyncio.run(o.referral_for_job(job))
+    assert contact and contact.status == "sent" and sent[0][0] == "recruiting@acme.com"
+    assert sent[0][1] == "Application for Backend Engineer – Asha Kumar" and composer.OPT_OUT in sent[0][2]
+    db.OutreachContact.update(sent_at=db.utcnow() - dt.timedelta(hours=2)).execute()
+    assert asyncio.run(o.referral_for_job(job)) is None and len(sent) == 1  # never twice per company
+
+
+def test_referral_respects_cap_relevance_and_switch(memdb, prof, monkeypatch, tmp_path):
+    o, _, sent, job = _referral_setup(memdb, prof, monkeypatch, tmp_path, max_per_day=0)
+    assert asyncio.run(o.referral_for_job(job)) is None  # daily cap
+    o.oc.max_per_day = 15
+    job.relevance = 0.4
+    assert asyncio.run(o.referral_for_job(job)) is None  # weak match
+    job.relevance = 0.9
+    db.set_switch("coldemail", False)
+    assert asyncio.run(o.referral_for_job(job)) is None and not sent

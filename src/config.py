@@ -137,6 +137,8 @@ class OutreachCfg(BaseModel):
     web_search: bool = True
     domains_per_cycle: int = 10
     named_contacts: bool = True
+    referrals: bool = True  # after applying to a strong match, email that company's published recruiting contact
+    referral_min_relevance: float = 0.6
     exclude_countries: list[str] = ["IN"]
     interval_minutes: int = 20
 

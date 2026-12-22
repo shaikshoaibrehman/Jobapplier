@@ -73,10 +73,26 @@ class Agent:
             ok, message = await self.llm.health()
             if not ok:
                 await self.alert_once("llm", f"{message}. Resumes will use your base profile until fixed.", 6)
+            started = db.utcnow()
             outcomes = await self.applier.run_cycle(dry_run=dry_run, job_ids=job_ids)
             if outcomes:
                 log.info("Apply cycle: %s", outcomes)
-            return outcomes
+        if not dry_run and self.cfg.outreach.referrals:
+            await self.send_referrals(started)
+        return outcomes
+
+    async def send_referrals(self, since) -> int:
+        """Recruiter/referral email for strong matches applied to in this batch (counts in the cold-email cap)."""
+        J, sent = db.Job, 0
+        jobs = J.select().where(J.status.in_(("applied", "email_sent")), J.updated_at >= since,
+                                J.relevance >= self.cfg.outreach.referral_min_relevance)
+        async with self.outreach_lock:
+            for job in jobs:
+                try:
+                    sent += bool(await self.outreach.referral_for_job(job))
+                except Exception as exc:  # a referral problem must never break applying
+                    log.warning("Referral email for #%s failed: %s", job.id, exc)
+        return sent
 
     async def outreach_cycle(self, dry_run: bool = False, force: bool = False) -> OutreachReport | None:
         if ((db.is_paused() or not db.switch_on("coldemail")) and not force) or self.outreach_lock.locked():
